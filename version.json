@@ -1,6 +1,6 @@
 {
-  "version": "3.29.0",
-  "file": "releases/FVG-Trader-3.29.0.cmd",
-  "sha256": "e39dd654555afc57c76d7959915e21a1777503cde18875163ebd5c67192afe14",
-  "notes": "US-Börsenfeiertage und verkürzte Handelstage (Thanksgiving, Black Friday, Weihnachten, Neujahr, Karfreitag, …): kein Fehlalarm im Gesundheits-Check und kein „TradingView schweigt“; oben steht z. B. „Black Friday: Markt nur bis 19:15 Uhr“"
+  "version": "3.29.1",
+  "file": "releases/FVG-Trader-3.29.1.cmd",
+  "sha256": "ccd6be6dc66d334e871eb31ce53fd28384351f49f8d8012385e1676e51efbbdb",
+  "notes": "Cockpit: „Heute“ zählt nach dem Handelstag (ab Mitternacht bei dir bzw. 18:00 New York) – Nacht-Trades erscheinen jetzt in den Entscheidungen, bei Signalen und im Tagesergebnis am selben Tag wie im Kalender"
 }

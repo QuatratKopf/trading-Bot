@@ -371,6 +371,13 @@ def ny_time(ts=None):
     return utc + dt.timedelta(hours=off)
 
 
+def trading_day(ts=None):
+    """Handelstag wie an der CME und bei den Prop-Firmen: ab 18:00 New York (Mitternacht bei dir) zählt schon der nächste Tag.
+    Ein Trade Sonntagabend/nachts gehört so zum Montag – wie im MT5-Kalender."""
+    t = ny_time(ts)
+    return t.date() + dt.timedelta(days=1) if t.hour >= 18 else t.date()
+
+
 def de_time(ts=None):
     """Deutsche Zeit (MEZ/MESZ): Sommerzeit vom letzten Sonntag im März bis zum letzten Sonntag im Oktober, je 01:00 UTC."""
     utc = dt.datetime.fromtimestamp(ts if ts is not None else time.time(), dt.timezone.utc).replace(tzinfo=None)
@@ -1733,14 +1740,14 @@ class Engine:
         return root, qty, round(qty * pts * INSTR[root]["pv"], 2)
 
     def _today_trades(self):
-        today = ny_date()
+        today = trading_day()
         return [p for p in self.db.rows("SELECT opened, pnl, status, broker, is_test FROM positions")
-                if ny_date(p["opened"]) == today and p["broker"] == self.broker.name]
+                if trading_day(p["opened"]) == today and p["broker"] == self.broker.name]
 
     def today_pnl(self):
-        today = ny_date()
+        today = trading_day()
         pnl = sum(p["pnl"] or 0 for p in self.db.closed_positions()
-                  if p["broker"] == self.broker.name and ny_date(p["closed"]) == today)
+                  if p["broker"] == self.broker.name and trading_day(p["closed"]) == today)
         return pnl + sum(self._unrealized(p) for p in self.db.open_positions())
 
     def session_now(self, t=None):
@@ -5440,7 +5447,7 @@ class Engine:
 
     def _check_daystop(self):
         ds = self.daystop()
-        today = str(ny_date())
+        today = str(trading_day())
         if not ds["hit"] or self._daystop_day == today:
             return
         self._daystop_day = today
@@ -5464,7 +5471,7 @@ class Engine:
                     "good" if ds["hit"] == "ziel" else "bad")
 
     def summary(self):
-        start = self._ny_day_start()
+        start = self._trading_day_bounds(trading_day())[0]   # seit 18:00 New York am Vortag (Mitternacht bei dir)
         sel = self._view()
         closed = [dict(p, pnl=self._acc_pnl(p, sel)) for p in self._bot_closed(start) if self._acc_ok(p, sel)]
         rs = [x for x in (self._r_of(p) for p in closed) if x is not None]
@@ -5476,7 +5483,7 @@ class Engine:
                 k = self._reason_cat(s["reason"])
                 blocked[k] = blocked.get(k, 0) + 1
         ds = self.daystop()
-        own = [t for t in self._calendar_trades() if t["source"] == "eigen" and t["day"] == str(ny_date())]
+        own = [t for t in self._calendar_trades() if t["source"] == "eigen" and t["day"] == str(trading_day())]
         return {"n": len(closed), "wins": sum(1 for p in closed if p["pnl"] > 0), "losses": sum(1 for p in closed if p["pnl"] <= 0),
                 "realized": round(sum(p["pnl"] for p in closed), 2), "upnl": round(sum(self._unrealized(p) for p in opens), 2),
                 "r": round(sum(rs), 2) if rs else 0.0, "open": len(opens), "signals": len(sigs),
@@ -5495,12 +5502,12 @@ class Engine:
 
     def timeline(self, day=None):
         """Alle Signale eines Tages mit Entscheidung, Grund und Ergebnis (auch, was geblockte gebracht hätten)."""
-        d = dt.date.fromisoformat(day) if day else ny_date()
-        a = self._ny_day_start(d)
+        d = dt.date.fromisoformat(day) if day else trading_day()
+        a = self._trading_day_bounds(d)[0]        # Handelstag: ab 18:00 New York am Vortag (Mitternacht bei dir)
         b = a + 86400 + 3600
         sigs = self.db.rows("SELECT id, ts, root, side, setup, entry, sl, tp, qty, risk_usd, flags, status, reason, is_test, mgmt, confs "
                             "FROM signals WHERE ts>=? AND ts<? ORDER BY ts", (a, b))
-        sigs = [s for s in sigs if ny_date(s["ts"]) == d]
+        sigs = [s for s in sigs if trading_day(s["ts"]) == d]
         pos = {p["signal_id"]: p for p in self.db.rows(
             "SELECT signal_id, status, exit, pnl, close_reason, entry, initial_sl, qty, root, closed FROM positions WHERE opened>=? AND opened<?", (a, b))}
         sh = {x["signal_id"]: x for x in self.db.rows("SELECT signal_id, status, r FROM shadow WHERE opened>=? AND opened<?", (a, b))}
