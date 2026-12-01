@@ -1,6 +1,6 @@
 {
-  "version": "3.32.2",
-  "file": "releases/FVG-Trader-3.32.2.cmd",
-  "sha256": "b79fae8b028a3080c6b2727183149ed85ecef8d6b143a61221dcd4c7e77528e0",
-  "notes": "Discord: Auch von der App geschlossene Trades (manuell, Sessionende, News, Tages-Stopp) zeigen jetzt das echte Ergebnis je Konto"
+  "version": "3.33.0",
+  "file": "releases/FVG-Trader-3.33.0.cmd",
+  "sha256": "6b7c073201ec505e59c6f1893d67835e86a50b1c23af1082200002412cf67181",
+  "notes": "Gewinn/Verlust überall aus MT5: Statistik, Wochenbericht, Entscheidungen, Chart, Bot-gegen-Backtest und Discord zeigen die echten Konto-Ergebnisse (R bleibt aus der Bot-Rechnung)"
 }

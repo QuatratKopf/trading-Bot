@@ -5168,9 +5168,14 @@ class Engine:
     def _close_msg(self, pos, exit_price, reason, pnl, accounts):
         """Discord-Nachricht zum geschlossenen Trade, mit echtem Ergebnis je MT5-Konto."""
         r_ = self._r_of(dict(pos, pnl=pnl))
+        real = [x["pnl"] for x in accounts or [] if x.get("found") and x.get("pnl") is not None]
+        if real and len(real) < len(accounts):
+            real = []   # noch nicht alle Konten gemeldet: lieber die Rechnung als eine halbe Summe
+        if real:   # Gewinn/Verlust: echte Summe aus MT5, nicht die Rechnung in MNQ-Punkten
+            pnl = round(sum(real), 2)
         self.notify("trades", f"{'✅' if pnl > 0 else '❌'} {pos['side'].upper()} {pos['qty']}× {pos['root']} geschlossen · {pos['setup']}" + (" (Test)" if pos.get("is_test") else ""),
                     f"{reason} · {_fmt(pos['entry'], '.2f')} → {_fmt(exit_price, '.2f')} · **{_fmt(pnl, '+,.0f')} $**" + (f" ({_fmt(r_, '+.2f')} R)" if r_ is not None else "")
-                    + (" *(Rechnung in MNQ-Punkten)*" if accounts else "")
+                    + (" *(Summe aus MT5)*" if real else "")
                     + "".join(f"\n• {x['name']}: " + (f"**{_fmt(x['pnl'], '+,.2f')} $** · {({'tp': 'Ziel', 'sl': 'Stop'}).get(x['why'], 'geschlossen')}"
                                                      if x.get("found") else "Ergebnis noch nicht gemeldet") for x in accounts or [])
                     + f"\nHeute: {_fmt(self.today_pnl(), '+,.0f')} $", "good" if pnl > 0 else "bad")
@@ -6267,7 +6272,7 @@ class Engine:
     # ───────── Statistik & Zustand ─────────
     def stats(self, include_tests=False):
         sel = self._view()
-        trades = [dict(p, pnl=self._acc_pnl(p, sel)) for p in self.db.closed_positions()
+        trades = [self._real(p, sel) for p in self.db.closed_positions()
                   if p["broker"] == self.broker.name and (include_tests or not p["is_test"]) and self._shown(p) and self._acc_ok(p, sel)]
         wins = [t for t in trades if t["pnl"] > 0]
         losses = [t for t in trades if t["pnl"] <= 0]
@@ -6285,7 +6290,7 @@ class Engine:
             b["n"] += 1
             b["w"] += t["pnl"] > 0
             b["net"] += t["pnl"]
-        r_mult = [t["pnl"] / (abs(t["entry"] - t["initial_sl"]) * t["qty"] * INSTR[t["root"]]["pv"])
+        r_mult = [t["pnl_bot"] / (abs(t["entry"] - t["initial_sl"]) * t["qty"] * INSTR[t["root"]]["pv"])
                   for t in trades if t["initial_sl"] and t["entry"] != t["initial_sl"]]
         return {
             "n": len(trades), "net": round(gp - gl, 2), "winrate": len(wins) / len(trades) * 100 if trades else None,
@@ -6850,6 +6855,10 @@ class Engine:
         vals = [a["pnl"] for lg, a in accs.items() if (not sel or lg in sel) and a.get("pnl") is not None]
         return round(sum(vals), 2) if vals else p["pnl"]
 
+    def _real(self, p, sel=None):
+        """Trade mit echtem $-Ergebnis aus MT5 (gewählte Konten); die Bot-Rechnung bleibt als pnl_bot für R erhalten."""
+        return dict(p, pnl=self._acc_pnl(p, self._view() if sel is None else sel), pnl_bot=p.get("pnl_bot", p.get("pnl")))
+
     def _view(self):
         return [str(x) for x in self.cfg.get("view_accounts") or []]
 
@@ -6945,6 +6954,7 @@ class Engine:
                 t["source"] = "eigen"
             elif t["broker"] == self.broker.name and (include_tests or not t["is_test"]) and self._acc_ok(t, sel):
                 t["source"] = "bot"
+                t["pnl_bot"] = t["pnl"]
                 t["pnl"] = self._acc_pnl(t, sel)
             else:
                 continue
@@ -8166,7 +8176,8 @@ class Engine:
             r_ = self._r_of(p) if p["status"] == "geschlossen" else None
             trades.append({"id": p["id"], "signal_id": p.get("signal_id"), "t0": t0, "t1": t1, "side": p["side"], "setup": p["setup"], "qty": p["qty"], "root": p["root"],
                            "entry": p["entry"], "exit": p["exit"], "sl0": p.get("initial_sl") or p["sl"], "sl": p["sl"], "tp": p["tp"],
-                           "pnl": p["pnl"], "r": round(r_, 2) if r_ is not None else None, "reason": p["close_reason"],
+                           "pnl": self._acc_pnl(self.db._decode_pos(dict(p)), self._view()) if p["status"] == "geschlossen" else p["pnl"],
+                           "r": round(r_, 2) if r_ is not None else None, "reason": p["close_reason"],
                            "status": p["status"], "broker": p["broker"], "test": bool(p["is_test"]), "mgmt": p.get("mgmt"),
                            "ghost": {"how": p.get("ghost_how"), "r": p.get("ghost_r"), "status": p.get("ghost_status")} if p.get("ghost_status") else None})
         sh = {x["signal_id"]: x for x in self.db.rows("SELECT signal_id, status, r, exit, closed FROM shadow WHERE opened>=? AND opened<?", (a - 3600, b))}
@@ -8664,10 +8675,11 @@ class Engine:
     # ───────── Tageszusammenfassung, Timeline, Tages-Stopp ─────────
     @staticmethod
     def _r_of(p):
-        if not p.get("initial_sl") or p.get("pnl") is None or p["entry"] == p["initial_sl"]:
+        pnl = p.get("pnl_bot", p.get("pnl"))
+        if not p.get("initial_sl") or pnl is None or p["entry"] == p["initial_sl"]:
             return None
         pv = INSTR.get(p["root"], {"pv": 1})["pv"]
-        return p["pnl"] / (abs(p["entry"] - p["initial_sl"]) * (p["qty"] or 1) * pv)
+        return pnl / (abs(p["entry"] - p["initial_sl"]) * (p["qty"] or 1) * pv)
 
     @staticmethod
     def _reason_cat(reason):
@@ -8746,7 +8758,7 @@ class Engine:
     def summary(self):
         start = self._trading_day_bounds(trading_day())[0]   # seit 18:00 New York am Vortag (Mitternacht bei dir)
         sel = self._view()
-        closed = [dict(p, pnl=self._acc_pnl(p, sel)) for p in self._bot_closed(start) if self._acc_ok(p, sel)]
+        closed = [self._real(p, sel) for p in self._bot_closed(start) if self._acc_ok(p, sel)]
         rs = [x for x in (self._r_of(p) for p in closed) if x is not None]
         opens = [p for p in self.db.open_positions() if p["broker"] == self.broker.name and self._acc_ok(p, sel)]
         sigs = [s for s in self.db.rows("SELECT status, reason, is_test FROM signals WHERE ts>=?", (start,)) if not s["is_test"]]
@@ -8790,7 +8802,7 @@ class Engine:
                             "FROM signals WHERE ts>=? AND ts<? ORDER BY ts", (a, b))
         sigs = [s for s in sigs if trading_day(s["ts"]) == d]
         pos = {p["signal_id"]: p for p in self.db.rows(
-            "SELECT signal_id, status, exit, pnl, close_reason, entry, initial_sl, qty, root, closed FROM positions WHERE opened>=? AND opened<?", (a, b))}
+            "SELECT signal_id, status, exit, pnl, close_reason, entry, initial_sl, qty, root, closed, broker, broker_ref FROM positions WHERE opened>=? AND opened<?", (a, b))}
         sh = {x["signal_id"]: x for x in self.db.rows("SELECT signal_id, status, r FROM shadow WHERE opened>=? AND opened<?", (a, b))}
         out = []
         for s in sigs:
@@ -8800,6 +8812,7 @@ class Engine:
                 s["flags"] = []
             p = pos.get(s["id"])
             if p:
+                p = self._real(self.db._decode_pos(dict(p))) if p["status"] == "geschlossen" else p
                 s["pos"] = {"status": p["status"], "exit": p["exit"], "pnl": p["pnl"], "reason": p["close_reason"],
                             "r": round(self._r_of(p), 2) if self._r_of(p) is not None else None}
             x = sh.get(s["id"])
@@ -8959,8 +8972,9 @@ class Engine:
         a = self._ny_day_start(monday)
         b = a + 7 * 86400
         pa = a - 7 * 86400
-        trades = [p for p in self._bot_closed(a, b)]
-        prev = self._bot_closed(pa, a)
+        sel = self._view()
+        trades = [self._real(p, sel) for p in self._bot_closed(a, b) if self._acc_ok(p, sel)]
+        prev = [self._real(p, sel) for p in self._bot_closed(pa, a) if self._acc_ok(p, sel)]
         rs = [self._r_of(p) for p in trades]
         wins = [p for p in trades if p["pnl"] > 0]
         gp, gl = sum(p["pnl"] for p in wins), -sum(p["pnl"] for p in trades if p["pnl"] <= 0)
@@ -9035,7 +9049,7 @@ class Engine:
         bt = [dict(t) for t in (bt or []) if t.get("time") and t.get("pnl") is not None]
         live = self.live_backtest()["trades"]
         bot = []
-        for p in self._bot_closed():
+        for p in (self._real(x) for x in self._bot_closed()):
             t = p["bar_time"] if p.get("bar_time") and abs(p["bar_time"] / 1000 - p["opened"]) < 86400 * 400 else p["opened"] * 1000
             bot.append({"time": t, "setup": p["setup"], "dir": "Long" if p["side"] == "long" else "Short", "pnl": p["pnl"],
                         "r": self._r_of(p), "slip": None})
@@ -9893,7 +9907,7 @@ def service_state():
     if time.time() - _svc_cache["t"] > 60:
         _svc_cache.update(t=time.time(), v=service_installed())
     return {"installed": _svc_cache["v"], "running": SERVICE}
-APP_VERSION = "3.32.2"   # wird beim Bauen der Ein-Datei-Version gesetzt
+APP_VERSION = "3.33.0"   # wird beim Bauen der Ein-Datei-Version gesetzt
 
 LOG_FILE = os.path.join(DATA, "app.log")
 
