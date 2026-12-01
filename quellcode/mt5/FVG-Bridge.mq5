@@ -24,7 +24,7 @@ input long InpMagic    = 260626;  // Magic-Nummer fuer Bot-Orders
 input int  InpSlippage = 30;      // Erlaubte Abweichung beim Einstieg (Punkte)
 input int  InpHistDays = 120;     // Tage Handelshistorie fuer die App (Challenge und Auszahlung)
 
-#define BRIDGE_VERSION "2.09"
+#define BRIDGE_VERSION "2.10"
 
 CTrade   trade;
 string   DIR = "FVG\\";
@@ -617,6 +617,61 @@ string SymLine(string sym)
           DoubleToString(SymbolInfoDouble(sym, SYMBOL_VOLUME_MAX), 2) + "\r\n");
   }
 
+//+------------------------------------------------------------------+
+//| Kerzen fuer den Chart der App (ab 2.10)                           |
+//+------------------------------------------------------------------+
+datetime g_bars_t = 0;
+uint     g_bars_ms = 0;
+
+// Serverzeit minus UTC, auf Viertelstunden gerundet
+int BarOffset()
+  {
+   return((int)MathRound((double)(TimeTradeServer() - TimeGMT()) / 900.0) * 900);
+  }
+
+string BarLine(string sym, int shift, int off)
+  {
+   MqlRates r[];
+   if(CopyRates(sym, PERIOD_M1, shift, 1, r) != 1)
+      return("");
+   int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   return("bar1=" + sym + "|" + IntegerToString((long)r[0].time - off) + "|" + DoubleToString(r[0].open, dg) + "|" +
+          DoubleToString(r[0].high, dg) + "|" + DoubleToString(r[0].low, dg) + "|" + DoubleToString(r[0].close, dg) + "\r\n");
+  }
+
+// Die letzten 5 Tage 1-Minuten-Kerzen: bei jeder neuen Kerze und sonst jede Minute neu
+void WriteBars(string &syms[], int n, int off)
+  {
+   if(n <= 0)
+      return;
+   datetime t0 = iTime(syms[0], PERIOD_M1, 0);
+   uint now = GetTickCount();
+   if(t0 == g_bars_t && g_bars_ms != 0 && now - g_bars_ms < 60000)
+      return;
+   g_bars_t = t0;
+   g_bars_ms = now;
+   string name = "bars_" + IntegerToString(g_login) + ".txt";
+   string tmp = DIR + "tmp_" + name;
+   int f = FileOpen(tmp, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
+   if(f == INVALID_HANDLE)
+      return;
+   for(int k = 0; k < n; k++)
+     {
+      MqlRates r[];
+      int got = CopyRates(syms[k], PERIOD_M1, 0, 7200, r);
+      if(got <= 0)
+         continue;
+      int dg = (int)SymbolInfoInteger(syms[k], SYMBOL_DIGITS);
+      FileWriteString(f, "sym=" + syms[k] + "\r\n");
+      for(int i = 0; i < got; i++)
+         FileWriteString(f, IntegerToString((long)r[i].time - off) + "|" + DoubleToString(r[i].open, dg) + "|" + DoubleToString(r[i].high, dg) + "|" +
+                         DoubleToString(r[i].low, dg) + "|" + DoubleToString(r[i].close, dg) + "\r\n");
+     }
+   FileClose(f);
+   if(!FileMove(tmp, FILE_COMMON, DIR + name, FILE_COMMON | FILE_REWRITE))
+      FileDelete(tmp, FILE_COMMON);
+  }
+
 void WriteStatus()
   {
    string s = "";
@@ -651,6 +706,7 @@ void WriteStatus()
         }
       FileClose(f);
      }
+   int nsym = nw;   // nur die Symbole aus symbols.txt (ohne die nur offenen Positionen) bekommen Kerzen
    // offene Positionen
    for(int i = 0; i < PositionsTotal(); i++)
      {
@@ -683,6 +739,11 @@ void WriteStatus()
    for(int k = 0; k < nw; k++)
       s += SymLine(wanted[k]);
    s += NqCandidates();
+   // Live-Kerzen fuer den Chart der App (ab 2.10): laufende und letzte 1-Minuten-Kerze, Zeit in UTC
+   int boff = BarOffset();
+   for(int k = 0; k < nsym; k++)
+      s += BarLine(wanted[k], 1, boff) + BarLine(wanted[k], 0, boff);
+   WriteBars(wanted, nsym, boff);
    // abgeschlossene Deals der letzten 3 Tage
    datetime now = TimeCurrent();
    if(HistorySelect(now - 3 * 86400, now + 86400))

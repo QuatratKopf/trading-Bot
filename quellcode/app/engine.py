@@ -4796,8 +4796,32 @@ class Engine:
             return d
         return tday(lo), tday(hi)
 
-    def chart_view(self, fam=None, day=None, tf_min=5):
+    def _chart_mt5_src(self, fam):
+        """Konto und Symbol, aus dem der Chart MT5-Kerzen holt: erstes Konto im Filter, sonst ein Bot-Konto mit Kerzen."""
+        if self.broker.name != "mt5" and not (self.cfg.get("mt5") or {}).get("accounts"):
+            return None
+        accs = self.mt5_link.accounts()
+        bots = [lg for lg, c in ((self.cfg.get("mt5") or {}).get("accounts") or {}).items() if c.get("bot")]
+        order = self._view() + bots + [lg for lg, a in accs.items() if a.get("online")]
+        for lg in dict.fromkeys(order):
+            if lg not in accs:
+                continue
+            sym = self.mt5_link.sym_for(lg, fam)
+            rows = self.mt5_link.candles(lg, sym)
+            if rows:
+                return lg, sym, rows
+        return None
+
+    def chart_view(self, fam=None, day=None, tf_min=5, src="tv"):
         fams = sorted(set(self.db.bar_fams()) | {r["fam"] for r in self.db.rows("SELECT DISTINCT fam FROM bars1")})
+        if src == "mt5":
+            fams = sorted(set(fams) | {"NQ", "ES"})
+            fam = fam if fam in fams else "NQ"
+            got = self._chart_mt5_src(fam)
+            if not got:
+                return {"fams": fams, "fam": fam, "candles": [], "src": "mt5", "layers": {}, "counts": {},
+                        "error": "Keine MT5-Kerzen: Die FVG-Bridge ab Version 2.10 muss in MT5 laufen (Einstellungen → MetaTrader → „Alle MT5 neu starten“)."}
+            return self._chart_view_mt5(fam, fams, day, tf_min, *got)
         fam = fam if fam in fams else (fams[0] if fams else None)
         if not fam:
             return {"fams": [], "fam": None, "candles": []}
@@ -4839,6 +4863,8 @@ class Engine:
         tick = INSTR[fam]["tick"]
         L = self._chart_layers(fam, allb, k0, tf, tick, a, b)
         L["trades"], L["seen"] = self._chart_trades(fam, a, b, tf)
+        for t in L["trades"]:
+            t.pop("_acc", None)
         L["sessions"] = self._chart_sessions(a, b)
         counts = {k: len(v) for k, v in L.items()}
         # Laufende Kerze(n) aus dem Live-Kurs (TradingView schickt ihn, solange ein Trade offen ist)
@@ -4862,6 +4888,66 @@ class Engine:
         return {"fams": fams, "fam": fam, "day": str(d), "first": str(first) if first else None, "last": str(last) if last else None,
                 "tf": tf // 60000, "candles": candles, "forming": forming, "live_px": live_px, "layers": L, "counts": counts, "note": note, "tick": tick,
                 "from": a * 1000, "to": b * 1000, "live": d == last and time.time() < b + 600}
+
+    def _chart_view_mt5(self, fam, fams, day, tf_min, login, sym, m1_all):
+        """Chart mit den echten 1-Minuten-Kerzen aus MT5; Trades und Signale auf die MT5-Kurse umgerechnet."""
+        first, last = trading_day(m1_all[0][0] / 1000), trading_day()
+        d = dt.date.fromisoformat(day) if day else last
+        d = min(max(d, first), last)
+        if d.weekday() >= 5:
+            d -= dt.timedelta(days=d.weekday() - 4)
+        span = {30: 3, 60: 5, 240: 20}.get(int(tf_min), 1)
+        d0 = d
+        for _ in range(span - 1):
+            d0 -= dt.timedelta(days=1)
+            while d0.weekday() >= 5:
+                d0 -= dt.timedelta(days=1)
+        a, _ = self._trading_day_bounds(d0)
+        _, b = self._trading_day_bounds(d)
+        tf = int(tf_min) * 60000
+        ctx_a = a - 3 * 86400
+        m1 = [x for x in m1_all if ctx_a * 1000 <= x[0] < b * 1000]
+        allb = self._agg(m1, tf) if tf > 60000 else [list(x) for x in m1]
+        now_ms = time.time() * 1000
+        forming = [x for x in allb if x[0] + tf > now_ms]   # laufende Kerze
+        allb = [x for x in allb if x[0] + tf <= now_ms]
+        k0 = next((i for i, x in enumerate(allb) if x[0] >= a * 1000), len(allb))
+        candles = allb[k0:]
+        tick = INSTR[fam]["tick"]
+        L = self._chart_layers(fam, allb, k0, tf, tick, a, b)
+        L["trades"], L["seen"] = self._chart_trades(fam, a, b, tf)
+        # Verschiebung App-Kurs → MT5-Kurs: aus gleichzeitigen Kerzen (Median), sonst aktueller Abstand
+        tv = {x[0]: x[4] for x in self.db.read("SELECT t, o, h, l, c FROM bars1 WHERE fam=? AND t>=? AND t<? ORDER BY t", (fam, ctx_a * 1000, b * 1000))}
+        diffs = sorted(x[4] - tv[x[0]] for x in m1 if x[0] in tv)
+        shift = diffs[len(diffs) // 2] if diffs else None
+        if shift is None:
+            lp = self.last_price(fam)[0]
+            spec = ((self.mt5_link.accounts().get(login) or {}).get("symbols") or {}).get(sym) or {}
+            if lp and spec.get("bid"):
+                shift = (spec["bid"] + spec["ask"]) / 2 - lp
+        shift = shift or 0.0
+
+        def mv(o, keys, k):
+            for key in keys:
+                if o.get(key) is not None:
+                    o[key] = round(o[key] + k, 2)
+        for t in L["trades"]:
+            acc = t.pop("_acc", None) or {}
+            k = (acc[login] - t["entry"]) if acc.get(login) else shift   # eigenes Konto: echter MT5-Einstieg
+            mv(t, ("entry", "exit", "sl0", "sl", "tp"), k)
+        for x in L["seen"]:
+            mv(x, ("entry", "sl", "tp"), shift)
+            if x.get("shadow"):
+                mv(x["shadow"], ("exit",), shift)
+        L["sessions"] = self._chart_sessions(a, b)
+        counts = {k: len(v) for k, v in L.items()}
+        spec = ((self.mt5_link.accounts().get(login) or {}).get("symbols") or {}).get(sym) or {}
+        live_px = {"price": spec["bid"], "ts": (self.mt5_link.accounts().get(login) or {}).get("seen", time.time()) * 1000} \
+            if spec.get("bid") and d == last else None
+        return {"fams": fams, "fam": fam, "day": str(d), "first": str(first), "last": str(last), "tf": tf // 60000,
+                "candles": candles, "forming": forming if d == last else [], "live_px": live_px, "layers": L, "counts": counts,
+                "note": None, "tick": tick, "from": a * 1000, "to": b * 1000, "live": d == last,
+                "src": "mt5", "src_name": f"{self.mt5_broker_name(login)} · {sym}"}
 
     def _chart_sessions(self, a, b):
         out = []
@@ -5087,6 +5173,8 @@ class Engine:
                            "pnl": self._acc_pnl(self.db._decode_pos(dict(p)), self._view()) if p["status"] == "geschlossen" else p["pnl"],
                            "r": round(r_, 2) if r_ is not None else None, "reason": p["close_reason"],
                            "status": p["status"], "broker": p["broker"], "test": bool(p["is_test"]), "mgmt": p.get("mgmt"),
+                           "_acc": {lg: a.get("entry") for lg, a in ((self.db._decode_pos(dict(p)).get("broker_ref") or {}).get("accounts") or {}).items()}
+                           if p["broker"] == "mt5" else {},
                            "ghost": {"how": p.get("ghost_how"), "r": p.get("ghost_r"), "status": p.get("ghost_status")} if p.get("ghost_status") else None})
         sh = {x["signal_id"]: x for x in self.db.rows("SELECT signal_id, status, r, exit, closed FROM shadow WHERE opened>=? AND opened<?", (a - 3600, b))}
         for s in self.db.rows("SELECT * FROM signals WHERE ts>=? AND ts<? ORDER BY ts", (a, b)):

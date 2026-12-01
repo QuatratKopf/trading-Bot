@@ -1716,6 +1716,7 @@ const CV_LAYERS = [
 const CV_CLEAN = {trades: true, seen: true, sessions: true, pools: false, sweeps: false, structure: false, zigzag: false, breaks: false, ob: false, fvg: false};
 const CV = {fam: "auto", day: "last", tf: 5, data: null, v: null, sel: null, hover: null, err: null, busy: false, timer: null, focus: null,
   layers: (() => { try { return JSON.parse(localStorage.getItem("cvLayers2")) || null; } catch (e) { return null; } })() || Object.assign({}, CV_CLEAN)};
+const cvSrc = () => { try { const v = localStorage.getItem("cvSrc"); if (v === "tv" || v === "mt5") return v; } catch (e) {} return S && S.broker && S.broker.name === "mt5" ? "mt5" : "tv"; };
 const cvSaveLayers = () => { try { localStorage.setItem("cvLayers2", JSON.stringify(CV.layers)); } catch (e) {} };
 // Aus der Entscheidungs-Liste: Signal im Chart öffnen (Handelstag beginnt um 18:00 New York)
 function sigChartDay(ts) {
@@ -1748,6 +1749,7 @@ function chartPage() {
     <div class="cv-bar">
       <label class="cv-f"><span>Inst</span><select id="cvFam">${(d ? d.fams : ["NQ"]).map(f => `<option ${d && d.fam === f ? "selected" : ""}>${f}</option>`).join("")}</select></label>
       <div class="cv-f"><span>Tag</span><button class="ibtn" id="cvPrev" aria-label="Vortag">‹</button><input type="date" id="cvDay" value="${d ? d.day : ""}" ${d && d.first ? `min="${d.first}" max="${d.last}"` : ""}><button class="ibtn" id="cvNext" aria-label="Nächster Tag">›</button></div>
+      <div class="cv-f"><span>Kerzen</span><div class="cv-tf">${[["tv", "TradingView"], ["mt5", "MT5"]].map(([k, l]) => `<button type="button" data-src="${k}" aria-pressed="${cvSrc() === k}">${l}</button>`).join("")}</div></div>
       <div class="cv-f"><span>TF</span><div class="cv-tf">${[1, 2, 3, 5, 15, 30, 60, 240].map(t => `<button type="button" data-tf="${t}" aria-pressed="${CV.tf === t}">${t < 60 ? t + "m" : t / 60 + "h"}</button>`).join("")}</div></div>
       <span class="cv-info mono" id="cvInfo"></span>
     </div>
@@ -1779,7 +1781,8 @@ async function cvLoad(reset) {
   CV.busy = true;
   const keepRight = CV.v && CV.data && CV.v.i1 >= CV.data.candles.length - 0.5;
   try {
-    const d = await api(`/api/chartview/${CV.fam}/${CV.day}/${CV.tf}`);
+    const d = await api(`/api/chartview/${CV.fam}/${CV.day}/${CV.tf}?src=${cvSrc()}`);
+    if (d.error) throw new Error(d.error);
     d.real = d.candles.length;
     d.candles = d.candles.concat(d.forming || []);   // laufende Kerze(n) aus dem Live-Kurs hinten anhängen
     const same = CV.data && CV.data.day === d.day && CV.data.tf === d.tf && CV.data.fam === d.fam;
@@ -1797,8 +1800,9 @@ async function cvLoad(reset) {
     $("#cvFam").innerHTML = d.fams.map(f => `<option ${d.fam === f ? "selected" : ""}>${f}</option>`).join("");
     const cnt = d.counts || {};
     const ev = Object.entries(cnt).filter(([k]) => !["zigzag", "sessions"].includes(k)).reduce((a, [, v]) => a + v, 0);
-    $("#cvInfo").innerHTML = `<b>${d.real}</b> ${d.tf < 60 ? d.tf + "m" : d.tf / 60 + "h"}-Kerzen · <b>${ev}</b> Ereignisse · <b class="${cnt.trades ? "acc" : ""}">${cnt.trades || 0}</b> Trades${d.live ? ` · <span class="live">● live${d.live_px ? " · Kurs vor " + Math.max(1, Math.round((Date.now() - d.live_px.ts) / 1000)) + " s" : ""}</span>` : ""}`;
+    $("#cvInfo").innerHTML = (d.src_name ? `MT5 ${esc(d.src_name)} · ` : "") + `<b>${d.real}</b> ${d.tf < 60 ? d.tf + "m" : d.tf / 60 + "h"}-Kerzen · <b>${ev}</b> Ereignisse · <b class="${cnt.trades ? "acc" : ""}">${cnt.trades || 0}</b> Trades${d.live ? ` · <span class="live">● live${d.live_px ? " · Kurs vor " + Math.max(1, Math.round((Date.now() - d.live_px.ts) / 1000)) + " s" : ""}</span>` : ""}`;
     document.querySelectorAll("[data-tf]").forEach(b => b.setAttribute("aria-pressed", +b.dataset.tf === d.tf));
+    document.querySelectorAll("[data-src]").forEach(b => b.setAttribute("aria-pressed", b.dataset.src === (d.src || "tv")));
   }
   const msg = $("#cvMsg");
   msg.hidden = !(CV.err || (d && (!d.candles.length || d.note)));
@@ -1824,6 +1828,8 @@ function cvBind() {
   $("#cvPrev").onclick = () => cvShiftDay(-1);
   $("#cvNext").onclick = () => cvShiftDay(1);
   document.querySelectorAll("[data-tf]").forEach(b => b.onclick = () => { CV.tf = +b.dataset.tf; CV.sel = null; cvLoad(true); });
+  document.querySelectorAll("[data-src]").forEach(b => b.onclick = () => { try { localStorage.setItem("cvSrc", b.dataset.src); } catch (e) {} CV.day = "last"; CV.sel = null;
+    document.querySelectorAll("[data-src]").forEach(x => x.setAttribute("aria-pressed", x === b)); cvLoad(true); });
   const cv = $("#cvC");
   const pos = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   let drag = null;

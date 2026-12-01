@@ -688,6 +688,10 @@ class Mt5Link:
                 f = v.split("|")
                 if f and f[0]:
                     a["nqc"].append({"name": f[0], "desc": f[1] if len(f) > 1 else "", "trade": (f[2] if len(f) > 2 else "1") == "1"})
+            elif k == "bar1":   # laufende/letzte 1-Minuten-Kerze (FVG-Bridge ab 2.10), Zeit in UTC
+                f = v.split("|")
+                if len(f) >= 6:
+                    a.setdefault("bar1", {}).setdefault(f[0], []).append([int(self._num(f[1])) * 1000] + [self._num(x) for x in f[2:6]])
             elif k == "chart":
                 sym, _, mins = v.partition("|")
                 a["chart"] = {"symbol": sym, "minutes": int(self._num(mins, 0))}
@@ -739,6 +743,44 @@ class Mt5Link:
                 out[login] = a
                 self._dir_of[login] = d
         return out
+
+    def candles(self, login, symbol):
+        """1-Minuten-Kerzen aus MT5 ([t_ms, o, h, l, c], UTC) für ein Konto/Symbol, mit der laufenden Kerze aus dem Status."""
+        login = str(login)
+        st = self.accounts().get(login) or {}
+        path = os.path.join(st.get("dir") or self.dir_for(login), f"bars_{login}.txt")
+        try:
+            mt = os.path.getmtime(path)
+        except OSError:
+            return []
+        key = ("bars", path)
+        hit = self._cache.get(key)
+        if not hit or hit[0] != mt:
+            data, cur = {}, None
+            try:
+                with open(path, encoding="latin-1", errors="replace") as f:
+                    for line in f:
+                        line = line.strip()
+                        if line.startswith("sym="):
+                            cur = data.setdefault(line[4:], [])
+                        elif cur is not None and line:
+                            x = line.split("|")
+                            if len(x) >= 5:
+                                cur.append([int(self._num(x[0])) * 1000] + [self._num(v) for v in x[1:5]])
+            except OSError:
+                return []
+            hit = (mt, data)
+            self._cache[key] = hit
+        rows = list(hit[1].get(symbol) or [])
+        live = (st.get("bar1") or {}).get(symbol) or []
+        if rows and live:
+            idx = {r[0]: i for i, r in enumerate(rows[-5:], len(rows) - min(5, len(rows)))}
+            for b in sorted(live):
+                if b[0] in idx:
+                    rows[idx[b[0]]] = b
+                elif b[0] > rows[-1][0]:
+                    rows.append(b)
+        return rows
 
     def send(self, jobs, wait=8.0):
         """jobs: Liste (login, dict). Schreibt Aufträge, wartet auf die Antworten und gibt sie in derselben Reihenfolge zurück."""

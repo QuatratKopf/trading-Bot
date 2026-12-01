@@ -1,6 +1,6 @@
 {
-  "version": "3.33.2",
-  "file": "releases/FVG-Trader-3.33.2.cmd",
-  "sha256": "ee2c135884cf6f3cbe63015c4380ce271313b3b3717783084b87f4be71d600cc",
-  "notes": "Offene Position im Cockpit: Gewinn nur der Konten im Filter, mit Kontoname"
+  "version": "3.34.0",
+  "file": "releases/FVG-Trader-3.34.0.cmd",
+  "sha256": "deb7f068d8434a695fa387c6ac661c4e83e237b6f7f2fa945ad4ed654bf5b73a",
+  "notes": "Chart: Kerzen wahlweise live aus MT5 (FVG-Bridge 2.10, 1-Minuten-Kerzen der letzten 5 Tage); Trades und Signale auf MT5-Kurse umgerechnet"
 }
