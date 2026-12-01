@@ -1,6 +1,6 @@
 {
-  "version": "3.29.1",
-  "file": "releases/FVG-Trader-3.29.1.cmd",
-  "sha256": "ccd6be6dc66d334e871eb31ce53fd28384351f49f8d8012385e1676e51efbbdb",
-  "notes": "Cockpit: „Heute“ zählt nach dem Handelstag (ab Mitternacht bei dir bzw. 18:00 New York) – Nacht-Trades erscheinen jetzt in den Entscheidungen, bei Signalen und im Tagesergebnis am selben Tag wie im Kalender"
+  "version": "3.30.0",
+  "file": "releases/FVG-Trader-3.30.0.cmd",
+  "sha256": "531823fc550d986e8a57f4f478537b6916cc5e0edc7741ce5d1900d20e616cb2",
+  "notes": "Tages-Stopp bei MT5 pro Konto: Tagesverlust-Limit und Tagesziel aus „Risiko & Schutz“ gelten für jedes Konto einzeln mit dem echten MT5-Ergebnis – nur das betroffene Konto hört auf, die anderen handeln weiter (eigener Wert auf der Konto-Karte hat Vorrang); Cockpit zeigt den Stand je Konto"
 }

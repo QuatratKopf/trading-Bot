@@ -627,6 +627,8 @@ svg.chart{width:100%;height:auto}
 .cp-node{border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:13.5px;font-weight:600;max-width:100%;overflow-wrap:anywhere}
 .cp-node.main{background:var(--accent);color:var(--accent-fg);border-color:transparent}
 .cp-arrow{font-size:18px;color:var(--muted)}
+.td-acc{display:flex;flex-direction:column;gap:8px}
+.td-chips{display:flex;flex-wrap:wrap;gap:6px}
 @media (max-width:640px){ #m5Tech > summary .chip{display:none} }
 .m5-steps{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px;line-height:1.5;font-size:14px}
 .lbl{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:600;margin:4px 0 4px}
@@ -1495,7 +1497,11 @@ function todayCard() {   // Status-Karte: Zustand, News, Tages-Stopp-Balken, Ges
   const s = S.summary, ds = s.daystop || {}, total = s.realized + s.upnl;
   const goal = ds.goal || S.config.risk.daily_profit_stop || 0, loss = ds.loss || S.config.risk.max_daily_loss || 0;
   let meter = "";
-  if (goal > 0 || loss > 0) {
+  if (ds.per_acc && (ds.accounts || []).length) {   // MT5: Tages-Stopp pro Konto
+    const A = ds.accounts.filter(x => x.loss > 0 || x.goal > 0 || x.hit);
+    meter = A.length ? `<div class="td-acc"><div class="td-ml"><span>Tages-Stopp pro Konto${loss > 0 ? " · Standard " + usd(-loss) : ""}${goal > 0 ? " / +" + usd(goal) : ""}</span><span>${ds.stopped ? `<b class="neg">${ds.stopped} von ${ds.accounts.length} gestoppt</b>` : "kein Konto gestoppt"}</span></div>
+      <div class="td-chips">${A.map(x => `<span class="chip ${x.hit === "verlust" ? "bad" : x.hit === "ziel" ? "good" : "mute"}" title="${esc(x.name)}: heute ${x.pnl != null ? sUsd(x.pnl) : "–"}${x.loss ? " · Stopp bei " + usd(-x.loss) : ""}${x.goal ? " · Ziel " + usd(x.goal) : ""}">${esc(x.name)} ${x.pnl != null ? sUsd(x.pnl) : "–"}${x.hit ? (x.hit === "ziel" ? " · Ziel ✓" : " · gestoppt") : ""}</span>`).join("")}</div></div>` : "";
+  } else if (goal > 0 || loss > 0) {
     const lo = loss > 0 ? -loss : Math.min(0, total), hi = goal > 0 ? goal : Math.max(1, total), span = hi - lo || 1;
     const p0 = Math.max(0, Math.min(100, -lo / span * 100)), pv = Math.max(0, Math.min(100, (total - lo) / span * 100));
     meter = `<div class="td-m" title="Tages-Stopp: ${loss > 0 ? "Verlust " + usd(-loss) : "kein Verlust-Stopp"} · ${goal > 0 ? "Ziel " + usd(goal) : "kein Tagesziel"}">
@@ -3589,8 +3595,8 @@ function mtListRender() {
       <div class="m5-o">
         <label class="m5-c"><input type="checkbox" class="chk" data-cfg id="m5b_${esc(lg)}" ${a.bot ? "checked" : ""}> Bot handelt hier</label>
         <label class="m5-c" title="1 = normale Größe, 0,5 = halb so groß, 2 = doppelt">Größe × <input type="number" data-cfg id="m5f_${esc(lg)}" value="${a.factor || 1}" min="0.01" max="100" step="0.1" style="width:72px"></label>
-        <label class="m5-c" title="Ist dieses Konto heute so weit im Plus, eröffnet der Bot hier heute nichts mehr. Leer = aus">Tagesziel <input type="number" data-cfg id="m5dw_${esc(lg)}" value="${a.day_win || ""}" min="0" step="50" style="width:90px" placeholder="$"> $</label>
-        <label class="m5-c" title="Höchstens so viel darf dieses Konto heute verlieren: Trades werden passend verkleinert, kurz davor eröffnet der Bot hier nichts mehr. Leer = aus">Tagesverlust <input type="number" data-cfg id="m5dl_${esc(lg)}" value="${a.day_loss || ""}" min="0" step="50" style="width:90px" placeholder="$"> $</label>
+        <label class="m5-c" title="Ist dieses Konto heute so weit im Plus, eröffnet der Bot hier heute nichts mehr. Leer = aus">Tagesziel <input type="number" data-cfg id="m5dw_${esc(lg)}" value="${a.day_win || ""}" min="0" step="50" style="width:110px" placeholder="${(S.config.risk.daily_profit_stop || 0) > 0 ? "Std. " + S.config.risk.daily_profit_stop : "$"}"> $</label>
+        <label class="m5-c" title="Höchstens so viel darf dieses Konto heute verlieren: Trades werden passend verkleinert, kurz davor eröffnet der Bot hier nichts mehr. Leer = aus">Tagesverlust <input type="number" data-cfg id="m5dl_${esc(lg)}" value="${a.day_loss || ""}" min="0" step="50" style="width:110px" placeholder="${(S.config.risk.max_daily_loss || 0) > 0 ? "Std. " + S.config.risk.max_daily_loss : "$"}"> $</label>
       </div>
       <div class="m5-o">
         <label class="m5-c">Handelszeit <select data-cfg id="m5hm_${esc(lg)}" data-hm="${esc(lg)}">${[["all", "wie eingestellt"], ["sess", "nur in Sessions"], ["own", "eigene Uhrzeit"]].map(([k, l]) => `<option value="${k}" ${(a.hours_mode || "all") === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
@@ -4334,11 +4340,11 @@ function settings() {
     ${field("nqd", "Standard-Stop NQ (Punkte)", ss.NQ.default, {attrs: {step: 0.25, min: 1}})}
     ${field("esd", "Standard-Stop ES (Punkte)", ss.ES.default, {attrs: {step: 0.25, min: 0.25}})}
     ${field("rr", "Standard-Ziel (R)", ss.default_rr, {attrs: {step: 0.25, min: 0.5}, help: "Wenn das Signal kein Ziel mitschickt"})}
-    ${field("mdl", "Tagesverlust-Limit ($)", r.max_daily_loss, {attrs: {min: 0, step: 50}, help: "Danach nimmt der Bot heute keine neuen Trades mehr. 0 = aus"})}
+    ${field("mdl", "Tagesverlust-Limit ($)", r.max_daily_loss, {attrs: {min: 0, step: 50}, help: c.broker === "mt5" ? "Gilt pro MT5-Konto mit dem echten Ergebnis aus MT5: nur das betroffene Konto hört für heute auf. Ein eigener Wert auf der Konto-Karte hat Vorrang. 0 = aus" : "Danach nimmt der Bot heute keine neuen Trades mehr. 0 = aus"})}
     ${field("mtd", "Max. Trades pro Tag", r.max_trades_day, {attrs: {min: 1, step: 1}})}
     ${field("mo", "Max. gleichzeitige Positionen", r.max_open, {attrs: {min: 1, step: 1}, help: "So viele Trades dürfen gleichzeitig offen sein, auch mehrere in dieselbe Richtung. Derselbe Trade wird nie doppelt genommen. Das Risiko der Positionen addiert sich."})}
     <span class="lbl">Tages-Stopp</span>
-    ${field("dps", "Tagesziel ($)", r.daily_profit_stop || 0, {attrs: {min: 0, step: 50}, help: "Ist der Tag so weit im Plus, nimmt der Bot heute keine neuen Trades mehr – schützt gute Tage. 0 = aus"})}
+    ${field("dps", "Tagesziel ($)", r.daily_profit_stop || 0, {attrs: {min: 0, step: 50}, help: c.broker === "mt5" ? "Gilt pro MT5-Konto: ist ein Konto heute so weit im Plus, handelt nur dieses Konto heute nicht mehr. Eigener Wert auf der Konto-Karte hat Vorrang. 0 = aus" : "Ist der Tag so weit im Plus, nimmt der Bot heute keine neuen Trades mehr – schützt gute Tage. 0 = aus"})}
     ${field("dsc", "Beim Tages-Stopp offene Positionen schließen", r.daily_stop_close, {check: true, help: "Gilt für Tagesziel und Tagesverlust-Limit (beide zählen offene Positionen mit)"})}
     <span class="lbl">Frühe Ausstiege</span>
     ${field("ee", "Smart-Ausstieg: Trades vorzeitig schließen", c.early_exit !== false, {check: true, help: "Aus = jeder Trade läuft bis Stop, Ziel oder Sessionende. Der Bot lernt im Hintergrund trotzdem weiter."})}

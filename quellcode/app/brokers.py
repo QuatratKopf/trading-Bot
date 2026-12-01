@@ -500,6 +500,14 @@ def mt5_open_risk(a):
     return tot
 
 
+def mt5_eff_conf(cfg, c):
+    """Konto-Einstellungen mit den Standard-Tagesgrenzen aus „Risiko & Schutz“: Bei MT5 gelten Tagesverlust-Limit und
+    Tagesziel pro Konto (echtes Ergebnis aus MT5). Ein eigener Wert auf der Konto-Karte hat Vorrang."""
+    r = (cfg or {}).get("risk") or {}
+    return dict(c, day_loss=float(c.get("day_loss") or 0) or float(r.get("max_daily_loss") or 0),
+                day_win=float(c.get("day_win") or 0) or float(r.get("daily_profit_stop") or 0))
+
+
 def mt5_rule_room(c, a):
     """Wie viel $ ein neuer Trade auf diesem Konto höchstens riskieren darf (Firmen-Regeln), und warum.
     (None, '') = keine Regeln eingetragen; (0, Grund) = heute kein neuer Trade."""
@@ -1525,7 +1533,7 @@ class Mt5Broker:
                 # Spread-Puffer: Stop um den aktuellen Spread dieses Kontos weiter weg, Lots kleiner (gleiches Risiko in $)
                 buf = spec["ask"] - spec["bid"]
                 fac = fac * dist / (dist + buf)
-            room, why = mt5_rule_room(c, a)
+            room, why = mt5_rule_room(mt5_eff_conf(self.cfg, c), a)
             if room is not None and room <= 0:
                 warnings.append(f"MT5-Konto {login}: {why}")
                 continue
@@ -1786,7 +1794,7 @@ class Mt5Copier:
                 if fsym != p["symbol"] and mspec.get("bid") and spec["bid"]:
                     off = (spec["bid"] + spec["ask"]) / 2 - (mspec["bid"] + mspec["ask"]) / 2
                 d = spec["digits"]
-                room, why = mt5_rule_room(c, st)
+                room, why = mt5_rule_room(mt5_eff_conf(self.cfg, c), st)
                 if room is not None and p["sl"] > 0 and spec["tick_size"] > 0:
                     risk_c = abs(p["price"] - p["sl"]) / spec["tick_size"] * spec["tick_value"] * lots
                     if room <= 0:

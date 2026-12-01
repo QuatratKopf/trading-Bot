@@ -11,7 +11,7 @@ import threading
 import time
 import uuid
 
-from brokers import BROKERS, MT5_PEAKS, BrokerError, Mt5Copier, Mt5Link, Mt5Terminals, mt5_cons_cap, mt5_day_pnl, mt5_peak, mt5_rule_limits, mt5_rule_room
+from brokers import BROKERS, MT5_PEAKS, BrokerError, Mt5Copier, Mt5Link, Mt5Terminals, mt5_cons_cap, mt5_day_pnl, mt5_eff_conf, mt5_peak, mt5_rule_limits, mt5_rule_room
 from db import DB
 from discovery import CF_BIT, CF_FACTORS, CF_KEYS, DC_DETECTORS, DC_ORIGIN, DC_OWN, DC_SESSIONS, DC_TPS, cf_compute, cf_keys, cf_mask, cf_reqs  # noqa: E501
 from discovery import BS_PARTS, bias_compute, bs_sess
@@ -2502,8 +2502,9 @@ class Engine:
             pass
         for lg, c in ((self.cfg.get("mt5") or {}).get("accounts") or {}).items():
             a = accs.get(lg)
-            if a and a.get("online") and (c.get("day_win") or c.get("day_loss")):
-                room, why = mt5_rule_room(dict(c, rules_on=False), a)
+            ce = mt5_eff_conf(self.cfg, c)
+            if a and a.get("online") and c.get("bot") and (ce.get("day_win") or ce.get("day_loss")):
+                room, why = mt5_rule_room(dict(ce, rules_on=False), a)
                 key = "d" + lg
                 if room == 0 and seen.get(key) != str(a.get("today") or ""):
                     seen[key] = str(a.get("today") or "")
@@ -2603,13 +2604,14 @@ class Engine:
                          "hours_mode": c.get("hours_mode") or ("sess" if c.get("no_allday") else "all"),
                          "hours_from": c.get("hours_from") or "", "hours_to": c.get("hours_to") or "",
                          "day_win": c.get("day_win") or 0, "day_loss": c.get("day_loss") or 0,
-                         "day_block": mt5_rule_room(dict(c, rules_on=False), a)[1] if a and (c.get("day_win") or c.get("day_loss")) and mt5_rule_room(dict(c, rules_on=False), a)[0] == 0 else "",
+                         "day_block": (lambda ce: mt5_rule_room(dict(ce, rules_on=False), a)[1]
+                                       if a and (ce.get("day_win") or ce.get("day_loss")) and mt5_rule_room(dict(ce, rules_on=False), a)[0] == 0 else "")(mt5_eff_conf(self.cfg, c)),
                          "cons": {"on": bool(c.get("cons_on")), "pct": c.get("cons_pct") or 0, "target": c.get("cons_target") or 0,
                                   "cap": mt5_cons_cap(c), "today": mt5_day_pnl(a) if a else None},
                          "rules": dict({k: c.get(k) or 0 for k in ("rule_size", "rule_daily", "rule_total", "rule_trade", "rule_target")},
                                        on=bool(c.get("rules_on")), trail=bool(c.get("rule_trail")),
                                        limits=mt5_rule_limits(c, mt5_peak(lg, a, float(c.get("rule_size") or 0)) if a else None),
-                                       room=mt5_rule_room(c, a) if a and c.get("rules_on") else None),
+                                       room=mt5_rule_room(mt5_eff_conf(self.cfg, c), a) if a and c.get("rules_on") else None),
                          "sym_NQ": c.get("sym_NQ") or "", "sym_ES": c.get("sym_ES") or "",
                          "chart": self._chart_check(lg, a) if a else None,
                          "eff": {fam: {"name": self.mt5_link.sym_for(lg, fam),
@@ -5435,8 +5437,29 @@ class Engine:
                 if p["broker"] == self.broker.name and not p["is_test"] and since <= (p["closed"] or 0) < until and self._shown(p)]
 
     def daystop(self):
-        """Tages-Stopp: Tagesziel oder Tagesverlust erreicht → heute keine neuen Trades."""
+        """Tages-Stopp: Tagesziel oder Tagesverlust erreicht → heute keine neuen Trades.
+        Bei MT5 gilt er pro Konto (echtes Ergebnis aus MT5); gestoppt wird nur das betroffene Konto."""
         r = self.cfg["risk"]
+        if self.broker.name == "mt5":
+            accs = self.mt5_link.accounts()
+            names = {str(t["login"]): t["name"] for t in (self.cfg.get("mt5") or {}).get("terminals") or []}
+            rows = []
+            for lg, c in ((self.cfg.get("mt5") or {}).get("accounts") or {}).items():
+                if not c.get("bot"):
+                    continue
+                ce, a = mt5_eff_conf(self.cfg, c), accs.get(lg) or {}
+                pnl = mt5_day_pnl(a) if a else None
+                room, why = mt5_rule_room(dict(ce, rules_on=False), a) if a and (ce["day_win"] or ce["day_loss"]) else (None, "")
+                rows.append({"login": lg, "name": names.get(lg) or c.get("label") or lg, "pnl": pnl, "loss": ce["day_loss"], "goal": ce["day_win"],
+                             "hit": "ziel" if room == 0 and "ziel" in why.lower() else "verlust" if room == 0 else None})
+            pnl = round(sum(x["pnl"] or 0 for x in rows), 2)
+            stopped = [x for x in rows if x["hit"]]
+            out = {"hit": None, "per_acc": True, "accounts": rows, "stopped": len(stopped), "pnl": pnl,
+                   "goal": float(r.get("daily_profit_stop") or 0), "loss": float(r.get("max_daily_loss") or 0)}
+            if rows and len(stopped) == len(rows):   # alle Bot-Konten am Tageslimit: dann ist für heute wirklich Schluss
+                out.update(hit="ziel" if all(x["hit"] == "ziel" for x in stopped) else "verlust",
+                           text="Alle Bot-Konten haben heute ihr Tageslimit erreicht – keine neuen Trades")
+            return out
         pnl = self.today_pnl()
         goal, loss = float(r.get("daily_profit_stop") or 0), float(r.get("max_daily_loss") or 0)
         if goal > 0 and pnl >= goal:
