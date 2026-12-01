@@ -1,6 +1,6 @@
 {
-  "version": "3.32.0",
-  "file": "releases/FVG-Trader-3.32.0.cmd",
-  "sha256": "b4cf1bb82d1d0baa30ae37df3381222467b9089c61626661f21b5120e83feada",
-  "notes": "Cockpit: Trade von Hand – Long/Short-Knopf, Einstieg zum aktuellen Kurs, Stop (Standard-Abstand) und Ziel (R) einstellbar, Größe nach den Risiko-Einstellungen; Vorschau vor dem Senden; geht auf alle Bot-Konten mit Lots je Konto, Firmen-Regeln, Tageslimits und Spread-Schutz"
+  "version": "3.32.1",
+  "file": "releases/FVG-Trader-3.32.1.cmd",
+  "sha256": "faf6c4bb127ebb7f17bda34b47f6693df0e2945db3f84b4bee662dde869b71a7",
+  "notes": "Offene Positionen: Knöpfe „Ziel +0,5 R“ und „Ziel +1 R“ – Ziel mit einem Klick weiter hinaus (auf allen Konten)"
 }

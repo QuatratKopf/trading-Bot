@@ -3032,6 +3032,7 @@ function posCard(p) {
           <button class="btn" data-adj="tp" data-id="${p.id}" data-d="${pt}" title="1 Punkt hoch">+1</button>
           <button class="btn primary" data-set="tp" data-id="${p.id}">Setzen</button>
           ${paper && p.tp != null ? `<button class="btn" data-cleartp="${p.id}" title="Ziel entfernen, Trade läuft bis Stop oder manuell">Kein Ziel</button>` : ""}</div>
+        <div class="pc-in" style="margin-top:6px"><button class="btn sm" data-tpr="0.5" data-id="${p.id}" title="Ziel um eine halbe Stop-Länge weiter weg">Ziel +0,5 R</button><button class="btn sm" data-tpr="1" data-id="${p.id}" title="Ziel um eine Stop-Länge weiter weg">Ziel +1 R</button></div>
         <small class="hint" id="tpPrev-${p.id}">&nbsp;</small></div>
       <div class="pc-q">
         <button class="btn be" data-id="${p.id}" ${p.sl === p.entry ? "disabled" : ""}>Stop auf Einstieg (BE)</button>
@@ -3084,6 +3085,13 @@ function posBind() {
     const w = b.dataset.set, v = parseFloat($(`#${w}-${b.dataset.id}`).value);
     if (!isFinite(v)) return toast(w === "sl" ? "Bitte einen Stop-Preis eintragen" : "Bitte einen Ziel-Preis eintragen");
     act(() => api(`/api/position/${b.dataset.id}/modify`, {[w]: v}), w === "sl" ? "Stop verschoben" : "Ziel verschoben");
+  });
+  document.querySelectorAll("#posBox [data-tpr]").forEach(b => b.onclick = () => {
+    const p = (S.positions || []).find(x => x.id === b.dataset.id); if (!p) return;
+    const d = p.side === "long" ? 1 : -1, risk = Math.abs(p.entry - (p.initial_sl ?? p.sl)) || 0, base = p.tp ?? p.entry;
+    if (!risk) return toast("Stop-Abstand unbekannt");
+    const nt = Math.round((base + d * risk * parseFloat(b.dataset.tpr)) * 4) / 4;
+    act(() => api(`/api/position/${p.id}/modify`, {tp: nt}), `Ziel auf ${nt.toLocaleString("de-DE", {minimumFractionDigits: 2})} verschoben (+${b.dataset.tpr.replace(".", ",")} R)`);
   });
   document.querySelectorAll("#posBox [data-cleartp]").forEach(b => b.onclick = () => act(() => api(`/api/position/${b.dataset.cleartp}/modify`, {clear_tp: true}), "Ziel entfernt"));
   document.querySelectorAll("#posBox .be").forEach(b => b.onclick = () => act(() => api(`/api/position/${b.dataset.id}/breakeven`, {}), "Stop auf Break-even gezogen"));
