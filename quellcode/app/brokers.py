@@ -508,6 +508,18 @@ def mt5_eff_conf(cfg, c):
                 day_win=float(c.get("day_win") or 0) or float(r.get("daily_profit_stop") or 0))
 
 
+def mt5_spread_block(c, spec):
+    """Grund, warum auf diesem Konto wegen zu großem Spread nicht gehandelt wird, sonst ''."""
+    try:
+        mx = float(c.get("max_spread") or 0)
+    except (TypeError, ValueError):
+        mx = 0.0
+    if mx <= 0 or not spec or not (spec.get("ask") and spec.get("bid")):
+        return ""
+    sp = spec["ask"] - spec["bid"]
+    return f"Spread {sp:.2f} Pkt. über dem Grenzwert {mx:g} Pkt." if sp > mx + 1e-9 else ""
+
+
 def mt5_rule_room(c, a):
     """Wie viel $ ein neuer Trade auf diesem Konto höchstens riskieren darf (Firmen-Regeln), und warum.
     (None, '') = keine Regeln eingetragen; (0, Grund) = heute kein neuer Trade."""
@@ -1526,6 +1538,10 @@ class Mt5Broker:
             if not spec:
                 warnings.append(f"MT5-Konto {login}: Symbol {sym_a} nicht gefunden (Name prüfen unter Einstellungen → MetaTrader 5), Trade dort ausgelassen")
                 continue
+            spb = mt5_spread_block(c, spec)
+            if spb:
+                warnings.append(f"MT5-Konto {login}: {spb}, Trade dort ausgelassen")
+                continue
             fac = float(c.get("factor") or 1.0)
             dist = abs(price - sl)
             buf = 0.0
@@ -1783,6 +1799,11 @@ class Mt5Copier:
                 if not spec:
                     entry.setdefault("failed", {})[lg] = "Symbol fehlt"
                     self._say(f"Copytrading: Konto {lg} kennt {fsym} nicht, Kopie ausgelassen", "warn")
+                    continue
+                spb = mt5_spread_block(c, spec)
+                if spb:
+                    entry.setdefault("failed", {})[lg] = "Spread zu groß"
+                    self._say(f"Copytrading: Konto {lg} · {spb}, Kopie ausgelassen", "warn")
                     continue
                 mspec = m["symbols"].get(p["symbol"]) or {}
                 step = spec["vol_step"] or 0.01

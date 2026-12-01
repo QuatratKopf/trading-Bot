@@ -943,7 +943,12 @@ class Engine:
                 dl_ = max(0.0, float(str(a.get("day_loss") or 0).replace(",", ".")))
             except ValueError:
                 raise ValueError(f"MT5-Konto {lg}: Tagesziel und Tagesverlust als Zahl in $ eingeben")
+            try:
+                ms_ = max(0.0, float(str(a.get("max_spread") or 0).replace(",", ".")))
+            except ValueError:
+                raise ValueError(f"MT5-Konto {lg}: Max. Spread als Zahl in Punkten eingeben")
             accs[str(lg)] = dict(rules, bot=bool(a.get("bot")), copy=bool(a.get("copy")), factor=f, no_allday=bool(a.get("no_allday")), day_win=dw_, day_loss=dl_,
+                                 max_spread=ms_,
                                  hours_mode=hm_, hours_from=hf_, hours_to=ht_,
                                  label=str(a.get("label") or "").strip()[:40],
                                  cons_on=bool(a.get("cons_on")), cons_pct=cp_, cons_target=ct_, **syms)
@@ -2630,7 +2635,9 @@ class Engine:
                          "factor": float(c.get("factor") or 1.0), "no_allday": bool(c.get("no_allday")),
                          "hours_mode": c.get("hours_mode") or ("sess" if c.get("no_allday") else "all"),
                          "hours_from": c.get("hours_from") or "", "hours_to": c.get("hours_to") or "",
-                         "day_win": c.get("day_win") or 0, "day_loss": c.get("day_loss") or 0,
+                         "day_win": c.get("day_win") or 0, "day_loss": c.get("day_loss") or 0, "max_spread": c.get("max_spread") or 0,
+                         "spread": (lambda sp: round(sp["ask"] - sp["bid"], 2) if sp and sp.get("ask") and sp.get("bid") else None)(
+                             (a.get("symbols") or {}).get(self.mt5_link.sym_for(lg, "NQ"))) if a else None,
                          "day_block": (lambda ce: mt5_rule_room(dict(ce, rules_on=False), a)[1]
                                        if a and (ce.get("day_win") or ce.get("day_loss")) and mt5_rule_room(dict(ce, rules_on=False), a)[0] == 0 else "")(mt5_eff_conf(self.cfg, c)),
                          "cons": {"on": bool(c.get("cons_on")), "pct": c.get("cons_pct") or 0, "target": c.get("cons_target") or 0,

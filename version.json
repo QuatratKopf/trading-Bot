@@ -1,6 +1,6 @@
 {
-  "version": "3.30.2",
-  "file": "releases/FVG-Trader-3.30.2.cmd",
-  "sha256": "1ea0f96505dc4f1a0645b672b9160d1668185bd2831fcee99580d0bcefbe3afd",
-  "notes": "Oben rechts steht jetzt die deutsche Uhrzeit statt New York (New-Yorker Zeit beim Drüberfahren)"
+  "version": "3.31.0",
+  "file": "releases/FVG-Trader-3.31.0.cmd",
+  "sha256": "4df93a2f6235cc9737ecb91620ff7e0e5cdb84bf3eb1a77d6630246d1bc9ae11",
+  "notes": "MT5: Max. Spread pro Konto – ist der Spread beim Signal größer, lässt nur dieses Konto den Trade aus (auch Kopien); die Konto-Karte zeigt den aktuellen Spread"
 }
