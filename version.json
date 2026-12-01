@@ -1,6 +1,6 @@
 {
-  "version": "3.32.1",
-  "file": "releases/FVG-Trader-3.32.1.cmd",
-  "sha256": "faf6c4bb127ebb7f17bda34b47f6693df0e2945db3f84b4bee662dde869b71a7",
-  "notes": "Offene Positionen: Knöpfe „Ziel +0,5 R“ und „Ziel +1 R“ – Ziel mit einem Klick weiter hinaus (auf allen Konten)"
+  "version": "3.32.2",
+  "file": "releases/FVG-Trader-3.32.2.cmd",
+  "sha256": "b79fae8b028a3080c6b2727183149ed85ecef8d6b143a61221dcd4c7e77528e0",
+  "notes": "Discord: Auch von der App geschlossene Trades (manuell, Sessionende, News, Tages-Stopp) zeigen jetzt das echte Ergebnis je Konto"
 }

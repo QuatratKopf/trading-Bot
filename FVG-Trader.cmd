@@ -5146,13 +5146,34 @@ class Engine:
         self.db.log(f"{pos['side'].upper()} {pos['qty']}× {pos['root']} geschlossen ({reason}) · {_fmt(pnl, '+,.0f')} $",
                     "info" if pnl >= 0 else "warn")
         if pos["broker"] != "eigen":
-            r_ = self._r_of(dict(pos, pnl=pnl))
-            self.notify("trades", f"{'✅' if pnl > 0 else '❌'} {pos['side'].upper()} {pos['qty']}× {pos['root']} geschlossen · {pos['setup']}" + (" (Test)" if pos.get("is_test") else ""),
-                        f"{reason} · {_fmt(pos['entry'], '.2f')} → {_fmt(exit_price, '.2f')} · **{_fmt(pnl, '+,.0f')} $**" + (f" ({_fmt(r_, '+.2f')} R)" if r_ is not None else "")
-                        + (" *(Rechnung in MNQ-Punkten)*" if accounts else "")
-                        + "".join(f"\n• {x['name']}: " + (f"**{_fmt(x['pnl'], '+,.2f')} $** · {({'tp': 'Ziel', 'sl': 'Stop'}).get(x['why'], 'geschlossen')}"
-                                                         if x.get("found") else "Ergebnis noch nicht gemeldet") for x in accounts or [])
-                        + f"\nHeute: {_fmt(self.today_pnl(), '+,.0f')} $", "good" if pnl > 0 else "bad")
+            if accounts is None and pos["broker"] == "mt5" and hasattr(self.broker, "close_results") \
+                    and (pos.get("broker_ref") or {}).get("accounts"):
+                # Von der App geschlossen (Manuell, Sessionende, News …): echte Ergebnisse je Konto aus MT5 abwarten
+                threading.Thread(target=self._close_msg_later, args=(dict(pos), exit_price, reason, pnl), daemon=True).start()
+                return
+            self._close_msg(pos, exit_price, reason, pnl, accounts)
+
+    def _close_msg_later(self, pos, exit_price, reason, pnl, wait=60):
+        res, end = None, time.time() + wait
+        while True:
+            try:
+                res = self.broker.close_results(pos)
+            except Exception:
+                res = res or None
+            if (res and all(x.get("found") for x in res)) or time.time() >= end:
+                break
+            time.sleep(2)
+        self._close_msg(pos, exit_price, reason, pnl, res or [])
+
+    def _close_msg(self, pos, exit_price, reason, pnl, accounts):
+        """Discord-Nachricht zum geschlossenen Trade, mit echtem Ergebnis je MT5-Konto."""
+        r_ = self._r_of(dict(pos, pnl=pnl))
+        self.notify("trades", f"{'✅' if pnl > 0 else '❌'} {pos['side'].upper()} {pos['qty']}× {pos['root']} geschlossen · {pos['setup']}" + (" (Test)" if pos.get("is_test") else ""),
+                    f"{reason} · {_fmt(pos['entry'], '.2f')} → {_fmt(exit_price, '.2f')} · **{_fmt(pnl, '+,.0f')} $**" + (f" ({_fmt(r_, '+.2f')} R)" if r_ is not None else "")
+                    + (" *(Rechnung in MNQ-Punkten)*" if accounts else "")
+                    + "".join(f"\n• {x['name']}: " + (f"**{_fmt(x['pnl'], '+,.2f')} $** · {({'tp': 'Ziel', 'sl': 'Stop'}).get(x['why'], 'geschlossen')}"
+                                                     if x.get("found") else "Ergebnis noch nicht gemeldet") for x in accounts or [])
+                    + f"\nHeute: {_fmt(self.today_pnl(), '+,.0f')} $", "good" if pnl > 0 else "bad")
 
     @staticmethod
     def _exit_cat(pos, reason):
@@ -9872,7 +9893,7 @@ def service_state():
     if time.time() - _svc_cache["t"] > 60:
         _svc_cache.update(t=time.time(), v=service_installed())
     return {"installed": _svc_cache["v"], "running": SERVICE}
-APP_VERSION = "3.32.1"   # wird beim Bauen der Ein-Datei-Version gesetzt
+APP_VERSION = "3.32.2"   # wird beim Bauen der Ein-Datei-Version gesetzt
 
 LOG_FILE = os.path.join(DATA, "app.log")
 
