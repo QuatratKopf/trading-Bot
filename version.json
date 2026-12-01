@@ -1,6 +1,6 @@
 {
-  "version": "3.33.0",
-  "file": "releases/FVG-Trader-3.33.0.cmd",
-  "sha256": "6b7c073201ec505e59c6f1893d67835e86a50b1c23af1082200002412cf67181",
-  "notes": "Gewinn/Verlust überall aus MT5: Statistik, Wochenbericht, Entscheidungen, Chart, Bot-gegen-Backtest und Discord zeigen die echten Konto-Ergebnisse (R bleibt aus der Bot-Rechnung)"
+  "version": "3.33.1",
+  "file": "releases/FVG-Trader-3.33.1.cmd",
+  "sha256": "045aa8d5176c687c52bab6daa673efb272d94b5c1562d48d5254e993588b2000",
+  "notes": "MT5: Stop/Ziel verschieben und Break-even rechnen vom echten Einstieg jedes Kontos; vorher Prüfung gegen den MT5-Kurs mit klarer Meldung statt „invalid stops“; offene Positionen zeigen Kurs und Gewinn live aus MT5"
 }

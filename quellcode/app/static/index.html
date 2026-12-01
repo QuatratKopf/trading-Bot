@@ -1199,7 +1199,7 @@ function toast(msg) {
   clearTimeout(toast._t); toast._t = setTimeout(() => t.hidden = true, 3200);
 }
 async function act(fn, okMsg) {
-  try { const r = await fn(); if (okMsg) toast(okMsg); await refresh(); return r; }
+  try { const r = await fn(); if (r && r.note) toast((okMsg ? okMsg + " – " : "") + "nicht überall: " + r.note); else if (okMsg) toast(okMsg); await refresh(); return r; }
   catch (e) { toast(e.message); }
 }
 

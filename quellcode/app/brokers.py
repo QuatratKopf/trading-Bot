@@ -1647,17 +1647,51 @@ class Mt5Broker:
         return exit_ if exit_ is not None else self._exit_from_deals(pos) or price
 
     def _modify(self, pos, key, val):
-        jobs = []
+        """Stop/Ziel auf allen Konten setzen – gleich weit vom echten MT5-Einstieg des jeweiligen Kontos entfernt
+        (wie beim Eröffnen), und vorher gegen den aktuellen MT5-Kurs des Kontos prüfen."""
+        jobs, skipped = [], []
+        accs = self.link.accounts()
+        long_ = pos["side"] == "long"
+        what = "Stop" if key == "sl" else "Ziel"
         for lg, a in self._open_tickets(pos):
-            v = 0 if val is None else val + a["offset"]
-            jobs.append((lg, {"action": "modify", "ticket": a["ticket"], key: f"{v:.5f}"}))
+            st = accs.get(str(lg)) or {}
+            mp = next((x for x in st.get("positions") or [] if x["ticket"] == a["ticket"]), None)
+            spec = (st.get("symbols") or {}).get((mp or {}).get("symbol") or a.get("symbol")) or {}
+            d = int(spec.get("digits") or 2)
+            ent = (mp or {}).get("price") or a.get("entry")
+            if val is None:
+                v = 0
+            elif ent and pos.get("entry"):
+                v = round(ent + (val - pos["entry"]), d)   # Abstand zum Einstieg wie in der App
+            else:
+                v = round(val + a["offset"], d)
+            bid, ask = spec.get("bid") or 0, spec.get("ask") or 0
+            if val is not None and bid > 0 and ask > 0:
+                # Long: Stop unter dem Bid, Ziel über dem Bid · Short: Stop über dem Ask, Ziel unter dem Ask
+                ok = (v < bid if long_ else v > ask) if key == "sl" else (v > bid if long_ else v < ask)
+                if not ok:
+                    now = bid if long_ else ask
+                    pts = (now - ent) * (1 if long_ else -1) if ent else None
+                    de = lambda x, f=f"{{:,.{d}f}}": f.format(x).replace(",", " ").replace(".", ",").replace(" ", ".")
+                    skipped.append(f"{self.acc_name(lg)}: {what} {de(v)} läge {'über' if (key == 'sl') == long_ else 'unter'} dem MT5-Kurs {de(now)}"
+                                   + (f" (dort {'+' if pts >= 0 else '−'}{de(abs(pts))} Pkt. ab Einstieg)" if pts is not None else ""))
+                    continue
+            jobs.append((lg, {"action": "modify", "ticket": a["ticket"], key: f"{v:.{d}f}"}))
         if not jobs:
-            return True
+            raise BrokerError(f"{what} nicht geändert – " + "; ".join(skipped) if skipped else f"{what} nicht geändert – keine offene MT5-Position")
         res = self.link.send(jobs)
-        bad = [f"{r['login']}: {r.get('error')}" for r in res if not r.get("ok")]
-        if bad and len(bad) == len(res):
+        bad = [f"{self.acc_name(r['login'])}: {self._de_err(r.get('error'))}" for r in res if not r.get("ok")]
+        if bad and len(bad) == len(res) and not skipped:
             raise BrokerError("Ändern fehlgeschlagen – " + "; ".join(bad))
+        self.last_modify_note = "; ".join(skipped + bad)
         return True
+
+    @staticmethod
+    def _de_err(e):
+        e = str(e or "abgelehnt")
+        if "10016" in e:
+            return "MT5 lehnt den Wert ab (zu nah am Kurs oder auf der falschen Seite)"
+        return e
 
     def modify_stop(self, pos, new_sl):
         return self._modify(pos, "sl", new_sl)

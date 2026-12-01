@@ -1987,6 +1987,32 @@ class Engine:
             return tick["price"], tick["ts"]
         return (bar["close"], bar["ts"]) if bar else (None, None)
 
+    def _mt5_live(self, pos):
+        """Offene MT5-Position live aus MT5: (Kurs umgerechnet auf die App-Skala, Zeit, echter Gewinn $ aller Konten) oder None.
+        Kurs = App-Einstieg + echte Bewegung seit dem MT5-Einstieg (erstes Konto mit Kurs)."""
+        if pos.get("broker") != "mt5" or self.broker.name != "mt5":
+            return None
+        ref = pos.get("broker_ref") or {}
+        if not isinstance(ref, dict) or not ref.get("accounts"):
+            return None
+        accs = self.mt5_link.accounts()
+        last = ts = None
+        profit, found = 0.0, False
+        for lg, a in ref["accounts"].items():
+            if not a.get("open", True):
+                continue
+            st = accs.get(str(lg)) or {}
+            mp = next((x for x in st.get("positions") or [] if x["ticket"] == a.get("ticket")), None)
+            if not mp:
+                continue
+            found = True
+            profit += mp.get("profit") or 0
+            spec = (st.get("symbols") or {}).get(mp["symbol"]) or {}
+            now = spec.get("bid") if pos["side"] == "long" else spec.get("ask")
+            if last is None and now and mp.get("price"):
+                last, ts = pos["entry"] + (now - mp["price"]), st.get("seen")
+        return (last, ts, round(profit, 2)) if found else None
+
     def _unrealized(self, pos):
         price, _ = self.last_price(family(pos["root"]))
         if price is None:
@@ -2172,16 +2198,23 @@ class Engine:
             if not pos or pos["status"] != "offen":
                 raise ValueError("Position ist nicht mehr offen")
             bar = self.last_bar.get(family(pos["root"]))
+            live = self._mt5_live(pos)
+            if live and live[0] is not None:
+                bar = {"close": live[0]}
             d = 1 if pos["side"] == "long" else -1
             if bar and (bar["close"] - pos["entry"]) * d <= 0:
                 raise ValueError("Position liegt nicht im Gewinn, Break-even würde sofort auslösen")
+            self.broker.last_modify_note = ""
             try:
                 self.broker.modify_stop(pos, pos["entry"])
             except BrokerError as e:
                 raise ValueError(str(e))
             self.db.update_position(pid, sl=pos["entry"])
             self.db.log(f"Stop für {pos['root']} auf Break-even {pos['entry']:.2f} gezogen")
-            return {"ok": True}
+            note = getattr(self.broker, "last_modify_note", "") or ""
+            if note:
+                self.db.log(f"Nicht auf allen Konten geändert: {note}", "warn")
+            return {"ok": True, "note": note}
 
     def modify_position(self, pid, sl=None, tp=None, clear_tp=False):
         """Stop und/oder Ziel einer offenen Position verschieben. Der Stop bleibt immer bestehen."""
@@ -2191,8 +2224,10 @@ class Engine:
                 raise ValueError("Position ist nicht mehr offen")
             tick = INSTR[pos["root"]]["tick"]
             long_ = pos["side"] == "long"
-            last = self.last_price(family(pos["root"]))[0] or pos["entry"]
+            live = self._mt5_live(pos)
+            last = (live and live[0]) or self.last_price(family(pos["root"]))[0] or pos["entry"]
             upd, msgs = {}, []
+            self.broker.last_modify_note = ""
             if sl is not None:
                 sl = round_tick(float(sl), tick)
                 if (long_ and sl >= last) or (not long_ and sl <= last):
@@ -2223,10 +2258,13 @@ class Engine:
                         raise ValueError(str(e))
                     upd["tp"] = tp
                     msgs.append(f"Ziel {(pos['tp'] or 0):.2f} → {tp:.2f}" if pos["tp"] else f"Ziel gesetzt {tp:.2f}")
+            note = getattr(self.broker, "last_modify_note", "") or ""
             if upd:
                 self.db.update_position(pid, **upd)
                 self.db.log(f"{pos['side'].upper()} {pos['qty']}× {pos['root']}: " + " · ".join(msgs))
-            return {"ok": True, "changed": msgs}
+            if note:
+                self.db.log(f"Nicht auf allen Konten geändert: {note}", "warn")
+            return {"ok": True, "changed": msgs, "note": note}
 
     def flatten_all(self):
         with self.lock:
@@ -6129,6 +6167,11 @@ class Engine:
                 except Exception:   # noqa: BLE001  Einschätzung ist nur Anzeige
                     p["smart"] = None
                 p["last"], p["last_ts"] = self.last_price(family(p["root"]))
+                live = self._mt5_live(p)
+                if live:   # MT5: Kurs und Gewinn so, wie sie auf den Konten wirklich stehen
+                    p["upnl"], p["mt5_live"] = live[2], True
+                    if live[0] is not None:
+                        p["last"], p["last_ts"] = round(live[0], 2), live[1] or p["last_ts"]
             r = self.cfg["risk"]
             now_ny = ny_time()
             return {
