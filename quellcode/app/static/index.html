@@ -1441,7 +1441,8 @@ function header() {
   $("#pBroker").innerHTML = `<span class="dot ${S.broker.ok ? "ok" : "bad"}"></span>${esc(S.broker.label)}${S.broker.name === "topstep" && c.topstep && c.topstep.account ? " " + esc(c.topstep.account) : ""}`;
   $("#pBroker").title = S.broker.status;
   const HD = S.holiday;
-  $("#pSess").innerHTML = `<span class="dot ${S.session_open ? "ok" : ""}"></span>NY ${S.now_ny} · ${S.session_open ? esc(S.session_name) : "keine Session"}`
+  const deNow = new Date().toLocaleTimeString("de-DE", {timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit"});
+  $("#pSess").innerHTML = `<span class="dot ${S.session_open ? "ok" : ""}"></span><span title="Deutsche Zeit · New York ${S.now_ny}">${deNow} Uhr</span> · ${S.session_open ? esc(S.session_name) : "keine Session"}`
     + (HD ? ` · <span class="${HD.closed ? "neg" : ""}" title="US-Börsenfeiertag">${esc(HD.name)}: ${HD.closed ? "Markt zu" : HD.close_de ? "Markt nur bis " + HD.close_de + " Uhr" : "Markt zu"}</span>` : "");
   $("#autoT").setAttribute("aria-checked", c.auto_mode);
   $("#banner").innerHTML = c.paused ? `<div class="banner">Handel pausiert. Neue Signale werden blockiert. <button class="btn" id="resume" style="margin-left:8px">Fortsetzen</button></div>`
