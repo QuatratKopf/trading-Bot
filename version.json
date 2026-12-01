@@ -1,6 +1,6 @@
 {
-  "version": "3.30.0",
-  "file": "releases/FVG-Trader-3.30.0.cmd",
-  "sha256": "531823fc550d986e8a57f4f478537b6916cc5e0edc7741ce5d1900d20e616cb2",
-  "notes": "Tages-Stopp bei MT5 pro Konto: Tagesverlust-Limit und Tagesziel aus „Risiko & Schutz“ gelten für jedes Konto einzeln mit dem echten MT5-Ergebnis – nur das betroffene Konto hört auf, die anderen handeln weiter (eigener Wert auf der Konto-Karte hat Vorrang); Cockpit zeigt den Stand je Konto"
+  "version": "3.30.1",
+  "file": "releases/FVG-Trader-3.30.1.cmd",
+  "sha256": "06093d0a2dbe09af636856da346fe829890b3fff8d415470affc4ed0f131bbbf",
+  "notes": "MT5: „Heute“ im Cockpit, im Tagesabschluss und in Discord sind die echten Summen aus MT5 (alle Konten im Filter, geschlossen + offen); gemeinsames Tageslimit stoppt nicht mehr alle Konten – nur noch pro Konto (Rest einer alten Prüfung entfernt)"
 }

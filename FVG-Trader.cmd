@@ -4860,7 +4860,30 @@ class Engine:
         return [p for p in self.db.rows("SELECT opened, pnl, status, broker, is_test FROM positions")
                 if trading_day(p["opened"]) == today and p["broker"] == self.broker.name]
 
+    def _mt5_today(self):
+        """Heute laut MT5 (Konten im Filter, sonst alle sichtbaren): (geschlossen, offen) oder None."""
+        if self.broker.name != "mt5":
+            return None
+        accs = self.mt5_link.accounts()
+        hidden = set((self.cfg.get("mt5") or {}).get("hidden") or [])
+        sel = self._view() or [lg for lg in accs if lg not in hidden]
+        closed = opn = 0.0
+        found = False
+        for lg in sel:
+            a = accs.get(lg)
+            if not a:
+                continue
+            found = True
+            today = str(a.get("today") or "").replace(".", "-")
+            closed += sum(float(d.get("pnl") or 0) for d in a.get("days") or [] if today and d.get("day") == today)
+            if a.get("balance") is not None and a.get("equity") is not None:
+                opn += a["equity"] - a["balance"]
+        return (round(closed, 2), round(opn, 2)) if found else None
+
     def today_pnl(self):
+        m = self._mt5_today()
+        if m is not None:   # MT5: echtes Ergebnis aller Konten heute (geschlossen + offen)
+            return m[0] + m[1]
         today = trading_day()
         pnl = sum(p["pnl"] or 0 for p in self.db.closed_positions()
                   if p["broker"] == self.broker.name and trading_day(p["closed"]) == today)
@@ -4947,6 +4970,10 @@ class Engine:
             return "Maximale Anzahl offener Positionen erreicht"
         if len(self._today_trades()) >= int(r["max_trades_day"]):
             return f"Max. {r['max_trades_day']} Trades pro Tag erreicht"
+        if self.broker.name == "mt5":
+            # Tageslimits gelten pro Konto (prüft der MT5-Broker je Konto); nur wenn alle Konten am Limit sind, ist Schluss
+            ds = self.daystop()
+            return ds.get("text") if ds.get("hit") else None
         if float(r["max_daily_loss"]) > 0 and self.today_pnl() <= -float(r["max_daily_loss"]):
             return "Tagesverlust-Limit erreicht"
         if float(r.get("daily_profit_stop") or 0) > 0 and self.today_pnl() >= float(r["daily_profit_stop"]):
@@ -8623,6 +8650,14 @@ class Engine:
                 blocked[k] = blocked.get(k, 0) + 1
         ds = self.daystop()
         own = [t for t in self._calendar_trades() if t["source"] == "eigen" and t["day"] == str(trading_day())]
+        m = self._mt5_today()
+        if m is not None:   # MT5: Tageszahlen aus MT5 (alle Konten im Filter), Anzahl und R weiter aus den Bot-Trades
+            return {"n": len(closed), "wins": sum(1 for p in closed if p["pnl"] > 0), "losses": sum(1 for p in closed if p["pnl"] <= 0),
+                    "realized": m[0], "upnl": m[1], "mt5": True,
+                    "r": round(sum(rs), 2) if rs else 0.0, "open": len(opens), "signals": len(sigs),
+                    "executed": sum(1 for s in sigs if s["status"] == "ausgeführt"), "blocked": blocked,
+                    "own_n": len(own), "own_pnl": round(sum(t["pnl"] or 0 for t in own), 2),
+                    "daystop": ds, "daystop_close": bool(self.cfg["risk"].get("daily_stop_close"))}
         return {"n": len(closed), "wins": sum(1 for p in closed if p["pnl"] > 0), "losses": sum(1 for p in closed if p["pnl"] <= 0),
                 "realized": round(sum(p["pnl"] for p in closed), 2), "upnl": round(sum(self._unrealized(p) for p in opens), 2),
                 "r": round(sum(rs), 2) if rs else 0.0, "open": len(opens), "signals": len(sigs),
@@ -8712,7 +8747,7 @@ class Engine:
     def day_report_text(self):
         s = self.summary()
         lines = [f"**{s['n']} Trades** · {s['wins']} Gewinner / {s['losses']} Verlierer",
-                 f"Ergebnis: **{_fmt(s['realized'], '+,.0f')} $** ({_fmt(s['r'], '+.2f')} R)"]
+                 f"Ergebnis{' laut MT5 (alle Konten)' if s.get('mt5') else ''}: **{_fmt(s['realized'], '+,.0f')} $** ({_fmt(s['r'], '+.2f')} R)"]
         if s["signals"]:
             lines.append(f"Signale: {s['signals']} · ausgeführt {s['executed']}" +
                          (" · geblockt: " + ", ".join(f"{k} {v}" for k, v in s["blocked"].items()) if s["blocked"] else ""))
@@ -9751,7 +9786,7 @@ def service_state():
     if time.time() - _svc_cache["t"] > 60:
         _svc_cache.update(t=time.time(), v=service_installed())
     return {"installed": _svc_cache["v"], "running": SERVICE}
-APP_VERSION = "3.30.0"   # wird beim Bauen der Ein-Datei-Version gesetzt
+APP_VERSION = "3.30.1"   # wird beim Bauen der Ein-Datei-Version gesetzt
 
 LOG_FILE = os.path.join(DATA, "app.log")
 
