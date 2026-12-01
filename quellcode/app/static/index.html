@@ -3045,7 +3045,7 @@ function posLive(p) {
   const m = posMath(p), now = p.last ?? p.entry, inPts = m.pts(p.entry, now);
   const risk = -m.pts(p.entry, p.sl) || 1e-9, r = inPts / risk;
   const pl = $("#pcPl-" + p.id); pl.textContent = sUsd(p.upnl ?? m.usdOf(inPts)); pl.className = "mono " + cls(p.upnl ?? inPts);
-  $("#pcPl2-" + p.id).textContent = `${fPts(inPts)} Pkt · ${fTicks(m.ticks(inPts))}${m.pts(p.entry, p.sl) < 0 ? ` · ${r >= 0 ? "+" : "−"}${Math.abs(r).toFixed(2).replace(".", ",")} R` : ""}`;
+  $("#pcPl2-" + p.id).textContent = `${fPts(inPts)} Pkt · ${fTicks(m.ticks(inPts))}${m.pts(p.entry, p.sl) < 0 ? ` · ${r >= 0 ? "+" : "−"}${Math.abs(r).toFixed(2).replace(".", ",")} R` : ""}` + (p.mt5_accs && p.mt5_accs.length ? ` · ${p.mt5_accs.length === 1 ? p.mt5_accs[0] : p.mt5_accs.length + " Konten: " + p.mt5_accs.join(", ")}` : "");
   $("#pcNow-" + p.id).textContent = px(now);
   const lv = $("#pcLive-" + p.id), pAge = p.last_ts ? Math.max(0, Math.round(Date.now() / 1000 - p.last_ts)) : null;
   if (lv) lv.innerHTML = pAge == null ? "" : pAge <= 45 ? `<span class="live-dot"></span>live · vor ${pAge} s` : `<span class="muted">Stand vor ${pAge < 3600 ? Math.round(pAge / 60) + " Min" : "über 1 Std"}</span>`;

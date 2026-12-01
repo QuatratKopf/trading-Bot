@@ -1987,7 +1987,7 @@ class Engine:
             return tick["price"], tick["ts"]
         return (bar["close"], bar["ts"]) if bar else (None, None)
 
-    def _mt5_live(self, pos):
+    def _mt5_live(self, pos, use_view=True):
         """Offene MT5-Position live aus MT5: (Kurs umgerechnet auf die App-Skala, Zeit, echter Gewinn $ aller Konten) oder None.
         Kurs = App-Einstieg + echte Bewegung seit dem MT5-Einstieg (erstes Konto mit Kurs)."""
         if pos.get("broker") != "mt5" or self.broker.name != "mt5":
@@ -1996,22 +1996,29 @@ class Engine:
         if not isinstance(ref, dict) or not ref.get("accounts"):
             return None
         accs = self.mt5_link.accounts()
+        sel = self._view() if use_view else []   # Konten-Filter im Cockpit: nur diese zählen
         last = ts = None
-        profit, found = 0.0, False
+        profit, found, names = 0.0, False, []
         for lg, a in ref["accounts"].items():
-            if not a.get("open", True):
+            if not a.get("open", True) or (sel and str(lg) not in sel):
                 continue
             st = accs.get(str(lg)) or {}
             mp = next((x for x in st.get("positions") or [] if x["ticket"] == a.get("ticket")), None)
             if not mp:
                 continue
             found = True
+            names.append(self.mt5_broker_name(lg))
             profit += mp.get("profit") or 0
             spec = (st.get("symbols") or {}).get(mp["symbol"]) or {}
             now = spec.get("bid") if pos["side"] == "long" else spec.get("ask")
             if last is None and now and mp.get("price"):
                 last, ts = pos["entry"] + (now - mp["price"]), st.get("seen")
-        return (last, ts, round(profit, 2)) if found else None
+        return (last, ts, round(profit, 2), names) if found else None
+
+    def mt5_broker_name(self, lg):
+        lg = str(lg)
+        t = next((x for x in (self.cfg.get("mt5") or {}).get("terminals") or [] if str(x.get("login")) == lg), None)
+        return (t and t.get("name")) or (((self.cfg.get("mt5") or {}).get("accounts") or {}).get(lg) or {}).get("label") or lg
 
     def _unrealized(self, pos):
         price, _ = self.last_price(family(pos["root"]))
@@ -2198,7 +2205,7 @@ class Engine:
             if not pos or pos["status"] != "offen":
                 raise ValueError("Position ist nicht mehr offen")
             bar = self.last_bar.get(family(pos["root"]))
-            live = self._mt5_live(pos)
+            live = self._mt5_live(pos, use_view=False)
             if live and live[0] is not None:
                 bar = {"close": live[0]}
             d = 1 if pos["side"] == "long" else -1
@@ -2224,7 +2231,7 @@ class Engine:
                 raise ValueError("Position ist nicht mehr offen")
             tick = INSTR[pos["root"]]["tick"]
             long_ = pos["side"] == "long"
-            live = self._mt5_live(pos)
+            live = self._mt5_live(pos, use_view=False)
             last = (live and live[0]) or self.last_price(family(pos["root"]))[0] or pos["entry"]
             upd, msgs = {}, []
             self.broker.last_modify_note = ""
@@ -6169,7 +6176,7 @@ class Engine:
                 p["last"], p["last_ts"] = self.last_price(family(p["root"]))
                 live = self._mt5_live(p)
                 if live:   # MT5: Kurs und Gewinn so, wie sie auf den Konten wirklich stehen
-                    p["upnl"], p["mt5_live"] = live[2], True
+                    p["upnl"], p["mt5_live"], p["mt5_accs"] = live[2], True, live[3]
                     if live[0] is not None:
                         p["last"], p["last_ts"] = round(live[0], 2), live[1] or p["last_ts"]
             r = self.cfg["risk"]

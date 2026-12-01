@@ -1,6 +1,6 @@
 {
-  "version": "3.33.1",
-  "file": "releases/FVG-Trader-3.33.1.cmd",
-  "sha256": "045aa8d5176c687c52bab6daa673efb272d94b5c1562d48d5254e993588b2000",
-  "notes": "MT5: Stop/Ziel verschieben und Break-even rechnen vom echten Einstieg jedes Kontos; vorher Prüfung gegen den MT5-Kurs mit klarer Meldung statt „invalid stops“; offene Positionen zeigen Kurs und Gewinn live aus MT5"
+  "version": "3.33.2",
+  "file": "releases/FVG-Trader-3.33.2.cmd",
+  "sha256": "ee2c135884cf6f3cbe63015c4380ce271313b3b3717783084b87f4be71d600cc",
+  "notes": "Offene Position im Cockpit: Gewinn nur der Konten im Filter, mit Kontoname"
 }
