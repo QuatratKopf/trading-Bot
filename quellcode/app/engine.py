@@ -2219,6 +2219,64 @@ class Engine:
                 raise ValueError("; ".join(errors))
             return {"ok": True}
 
+    def manual_trade(self, b):
+        """Trade von Hand aus der App: Einstieg zum aktuellen Kurs, Stop im gewählten Abstand, Ziel = Stop × R,
+        Größe nach den Risiko-Einstellungen. Ohne Bias, Bestätigungen und Session-Zeiten (du entscheidest selbst);
+        Notaus, News-Pause, max. offene Positionen und Tageslimits gelten weiter. confirm=False = nur Vorschau."""
+        with self.lock:
+            fam = str(b.get("fam") or "NQ").upper()
+            if fam not in ("NQ", "ES"):
+                raise ValueError("Instrument NQ oder ES")
+            side = "long" if str(b.get("side")) == "long" else "short"
+            price, ts = self.last_price(fam)
+            if price is None or time.time() - (ts or 0) > 600:
+                raise ValueError(f"Kein aktueller Kurs für {fam} (TradingView schickt gerade nichts). Manueller Trade erst, wenn Kurse kommen.")
+            ss = self.cfg["safe_stop"][fam]
+            try:
+                pts = float(str(b.get("stop_pts") or ss["default"]).replace(",", "."))
+                rr = float(str(b.get("rr") or self.cfg["safe_stop"].get("default_rr") or 2).replace(",", "."))
+            except ValueError:
+                raise ValueError("Stop in Punkten und R als Zahl eingeben")
+            if not ss["min"] <= pts <= ss["max"]:
+                raise ValueError(f"Stop für {fam} zwischen {ss['min']:g} und {ss['max']:g} Punkten (Safe-Stop-Grenzen)")
+            if not 0.5 <= rr <= 10:
+                raise ValueError("Ziel zwischen 0,5 und 10 R")
+            tick = INSTR[fam]["tick"]
+            d = 1 if side == "long" else -1
+            sl = round_tick(price - d * pts, tick)
+            tp = round_tick(price + d * pts * rr, tick)
+            sized = self._size(fam, price, sl)
+            if isinstance(sized, str):
+                raise ValueError(sized)
+            root, qty, risk_usd = sized
+            pv = INSTR[root]["pv"]
+            prev = {"fam": fam, "side": side, "price": price, "sl": sl, "tp": tp, "stop_pts": pts, "rr": rr, "root": root, "qty": qty,
+                    "risk_usd": round(risk_usd, 2), "win_usd": round(abs(tp - price) * qty * pv, 2), "broker": self.broker.label,
+                    "accounts": [self.broker.acc_name(lg) for lg, c in ((self.cfg.get("mt5") or {}).get("accounts") or {}).items() if c.get("bot")]
+                    if self.broker.name == "mt5" else []}
+            block = None
+            if self.cfg["paused"]:
+                block = "Handel pausiert (Notaus)"
+            else:
+                block = self.news_block()
+            if not block and len(self.db.open_positions()) >= int(self.cfg["risk"]["max_open"]):
+                block = "Maximale Anzahl offener Positionen erreicht (Risiko & Schutz)"
+            if not block:
+                ds = self.daystop()
+                block = ds.get("text") if ds.get("hit") else None
+            prev["block"] = block
+            if not b.get("confirm"):
+                return dict(prev, ok=True, preview=True)
+            if block:
+                raise ValueError(block)
+            sid = uuid.uuid4().hex[:10]
+            self.db.add_signal({"id": sid, "ts": time.time(), "ticker": fam + "1!", "root": root, "side": side, "setup": "Manuell",
+                                "is_test": 0, "raw": json.dumps({"manuell": True, "stop_pts": pts, "rr": rr}), "entry": price,
+                                "sl": sl, "tp": tp, "qty": qty, "risk_usd": risk_usd, "contract": self.broker.contract_name(root),
+                                "flags": ["Manuell aus der App"], "status": "wird ausgeführt", "reason": "", "bar_time": None, "confs": ""})
+            self.db.log(f"Manueller Trade: {side.upper()} {qty}× {root} @ {price:.2f} · Stop {sl:.2f} · Ziel {tp:.2f}")
+            return dict(self._execute(self.db.signal(sid)), **prev)
+
     def test_signal(self, fam, side):
         with self.lock:
             last = (self.last_bar.get(fam) or {}).get("close")

@@ -1147,6 +1147,14 @@ def flatten(h):
     h._send(200, engine.flatten_all())
 
 
+@route("POST", r"/api/manual-trade")
+def manual_trade(h):
+    try:
+        h._send(200, engine.manual_trade(h._json()))
+    except BrokerError as e:
+        raise ValueError(str(e))
+
+
 @route("POST", r"/api/test-signal")
 def test_signal(h):
     b = h._json()

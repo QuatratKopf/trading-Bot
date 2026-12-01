@@ -627,6 +627,16 @@ svg.chart{width:100%;height:auto}
 .cp-node{border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:13.5px;font-weight:600;max-width:100%;overflow-wrap:anywhere}
 .cp-node.main{background:var(--accent);color:var(--accent-fg);border-color:transparent}
 .cp-arrow{font-size:18px;color:var(--muted)}
+.mt-trade{display:flex;flex-direction:column;gap:10px}
+.mt-h small{display:block;margin-top:2px}
+.mt-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
+.mt-btns{display:flex;gap:8px;margin-left:auto}
+.mt-long{background:#089981!important;color:#fff!important;border-color:transparent!important;font-weight:700}
+.mt-short{background:#f23645!important;color:#fff!important;border-color:transparent!important;font-weight:700}
+.mt-long:disabled,.mt-short:disabled{opacity:.5}
+.mt-kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:12px 0 0}
+.mt-kv dt{color:var(--muted)} .mt-kv dd{margin:0;text-align:right}
+@media (max-width:640px){ .mt-btns{margin-left:0;width:100%} .mt-btns .btn{flex:1;padding:12px} }
 .td-acc{display:flex;flex-direction:column;gap:8px}
 .td-chips{display:flex;flex-wrap:wrap;gap:6px}
 @media (max-width:640px){ #m5Tech > summary .chip{display:none} }
@@ -3085,6 +3095,7 @@ function cockpit(full) {
     <div id="setup"></div>
     <section class="hero" id="hero"></section>
     <section class="panel stc" id="todayK"></section>
+    <section class="panel mt-trade" id="mtTrade"></section>
     <section class="section" id="posSec" hidden><div class="section-h"><h2>Offene Positionen</h2><p class="hint">Jede Position hat einen Stop-Loss beim Broker.</p></div><div id="posBox"></div></section>
     <section class="section" id="sugSec"><div class="section-h"><h2>Vorschläge</h2><p class="hint" id="sugHint"></p></div><div id="sugs"></div></section>
     <section id="chCard" hidden></section>
@@ -3132,6 +3143,7 @@ function cockpit(full) {
   timers();
 
   posPanel();
+  if (!$("#mtTrade").dataset.r) manualBox();
 
   const tlKey = JSON.stringify([S.timeline, S.signals.length && S.signals[0].id]);
   if (tlKey !== cockpit._tlKey || full) { cockpit._tlKey = tlKey; const op = $("#sigBox .tl-old") && $("#sigBox .tl-old").open; $("#sigBox").innerHTML = timelinePanel(); if (op && $("#sigBox .tl-old")) $("#sigBox .tl-old").open = true; }
@@ -3542,6 +3554,44 @@ function tradeDetail(t) {
     ${cell("Ziel", t.tp != null ? px(t.tp) : "–", rew != null ? `${fPts(rew)} Pkt · ${fTicks(tk(rew))}` : "kein Ziel", "pos")}
     ${cell("CRV geplant", crv != null ? "1 : " + crv.toFixed(2).replace(".", ",") : "–", rr != null ? `erreicht ${rr >= 0 ? "+" : "−"}${Math.abs(rr).toFixed(2).replace(".", ",")} R` : "", rr != null ? cls(rr) : "")}
   </div>`;
+}
+// Manueller Trade: Long/Short aus der App, Stop/Ziel/Größe rechnet die App
+function manualBox() {
+  const box = $("#mtTrade"); if (!box) return;
+  box.dataset.r = 1;
+  const fams = Object.keys((S.tv || {}).last_bar || {}).filter(f => f === "NQ" || f === "ES");
+  const ss = S.config.safe_stop || {}, fam0 = fams.includes("NQ") ? "NQ" : fams[0] || "NQ";
+  box.innerHTML = `<div class="mt-h"><div><b>Trade von Hand</b><small class="hint">Einstieg zum aktuellen Kurs · Stop, Ziel und Größe rechnet die App · geht auf alle Bot-Konten</small></div></div>
+    <div class="mt-row">
+      ${fams.length > 1 ? `<label class="m5-c">Inst <select id="mtFam">${fams.map(f => `<option ${f === fam0 ? "selected" : ""}>${f}</option>`).join("")}</select></label>` : ""}
+      <label class="m5-c">Stop <input type="number" id="mtPts" value="${(ss[fam0] || {}).default || 40}" min="1" step="1" style="width:76px"> Pkt.</label>
+      <label class="m5-c">Ziel <input type="number" id="mtRR" value="${ss.default_rr || 2}" min="0.5" max="10" step="0.25" style="width:70px"> R</label>
+      <div class="mt-btns"><button type="button" class="btn mt-long" data-mside="long">▲ Long</button><button type="button" class="btn mt-short" data-mside="short">▼ Short</button></div>
+    </div>`;
+  if ($("#mtFam")) $("#mtFam").onchange = () => { $("#mtPts").value = (ss[$("#mtFam").value] || {}).default || 40; };
+  box.querySelectorAll("[data-mside]").forEach(b => b.onclick = () => manualPreview(b.dataset.mside));
+}
+async function manualPreview(side) {
+  const body = {fam: $("#mtFam") ? $("#mtFam").value : "NQ", side, stop_pts: $("#mtPts").value, rr: $("#mtRR").value};
+  let p;
+  try { p = await api("/api/manual-trade", body); } catch (e) { return toast(e.message); }
+  const up = side === "long", f = v => v.toLocaleString("de-DE", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const close = modal(`<h2 style="font-size:18px"><span class="${up ? "pos" : "neg"}">${up ? "▲ LONG" : "▼ SHORT"}</span> ${esc(p.fam)} von Hand</h2>
+    <dl class="mt-kv"><dt>Einstieg (jetzt)</dt><dd class="mono">${f(p.price)}</dd>
+      <dt>Stop</dt><dd class="mono neg">${f(p.sl)} · ${String(p.stop_pts).replace(".", ",")} Pkt. · −${usd(p.risk_usd)}</dd>
+      <dt>Ziel</dt><dd class="mono pos">${f(p.tp)} · ${String(p.rr).replace(".", ",")} R · +${usd(p.win_usd)}</dd>
+      <dt>Größe</dt><dd class="mono">${p.qty}× ${esc(p.root)} (Rechnung des Bots)</dd>
+      ${p.accounts && p.accounts.length ? `<dt>Konten</dt><dd>${p.accounts.map(esc).join(", ")}</dd>` : `<dt>Broker</dt><dd>${esc(p.broker)}</dd>`}</dl>
+    <p class="hint" style="margin:8px 0 0;line-height:1.5">Die Lots je Konto rechnet die App beim Senden aus dem Risiko in $ (mit „Größe ×“, Firmen-Regeln, Tageslimits, Spread). Der Kurs kann sich bis zum Senden noch leicht bewegen.</p>
+    ${p.block ? `<p class="cp-warn" style="margin:10px 0 0">${esc(p.block)}</p>` : ""}
+    <div class="inline" style="justify-content:flex-end;gap:8px;margin-top:14px"><button class="btn" id="mtNo">Abbrechen</button><button class="btn primary ${up ? "mt-long" : "mt-short"}" id="mtYes" ${p.block ? "disabled" : ""}>Jetzt ${up ? "kaufen" : "verkaufen"}</button></div>`);
+  $("#mtNo").onclick = close;
+  $("#mtYes").onclick = async () => {
+    $("#mtYes").disabled = true; $("#mtYes").textContent = "Sende …";
+    try { const r = await api("/api/manual-trade", Object.assign(body, {confirm: true}));
+      close(); toast(r.ok ? `${up ? "Long" : "Short"} eröffnet${r.status ? " (" + r.status + ")" : ""}` : (r.reason || "Nicht ausgeführt")); await refresh(true); }
+    catch (e) { close(); toast(e.message); }
+  };
 }
 function modal(html) {
   document.body.insertAdjacentHTML("beforeend", `<div class="modal-bg" id="mdl" role="dialog" aria-modal="true"><div class="panel modal">${html}</div></div>`);

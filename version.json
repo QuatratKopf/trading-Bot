@@ -1,6 +1,6 @@
 {
-  "version": "3.31.0",
-  "file": "releases/FVG-Trader-3.31.0.cmd",
-  "sha256": "4df93a2f6235cc9737ecb91620ff7e0e5cdb84bf3eb1a77d6630246d1bc9ae11",
-  "notes": "MT5: Max. Spread pro Konto – ist der Spread beim Signal größer, lässt nur dieses Konto den Trade aus (auch Kopien); die Konto-Karte zeigt den aktuellen Spread"
+  "version": "3.32.0",
+  "file": "releases/FVG-Trader-3.32.0.cmd",
+  "sha256": "b4cf1bb82d1d0baa30ae37df3381222467b9089c61626661f21b5120e83feada",
+  "notes": "Cockpit: Trade von Hand – Long/Short-Knopf, Einstieg zum aktuellen Kurs, Stop (Standard-Abstand) und Ziel (R) einstellbar, Größe nach den Risiko-Einstellungen; Vorschau vor dem Senden; geht auf alle Bot-Konten mit Lots je Konto, Firmen-Regeln, Tageslimits und Spread-Schutz"
 }
