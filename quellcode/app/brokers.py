@@ -1003,19 +1003,124 @@ class Mt5Terminals:
         if not os.path.isfile(os.path.join(dst, "MQL5", "Experts", "FVG-Bridge.ex5")):
             self._say(f"MT5 „{t['name']}“: FVG-Bridge ließ sich noch nicht übersetzen, nächster Versuch beim nächsten Start", "warn")
 
+    def _server_files(self):
+        """Alle Serverlisten (servers.dat) auf diesem Rechner: installierte MT5 (Daten- und Programmordner)
+        und die eigenen MT5-Kopien der App – so reicht es, wenn irgendein MT5 den Server einmal kennt."""
+        files = []
+        for data, origin in self.data_folders():
+            files += [os.path.join(data, c, "servers.dat") for c in ("config", "Config")]
+            if origin:
+                files += [os.path.join(origin, c, "servers.dat") for c in ("config", "Config")]
+        try:
+            files += [os.path.join(self.base, n, c, "servers.dat") for n in os.listdir(self.base) for c in ("Config", "config")]
+        except OSError:
+            pass
+        try:
+            files += [os.path.join(i["path"], c, "servers.dat") for i in self.installs() for c in ("Config", "config")]
+        except OSError:
+            pass
+        seen, out = set(), []
+        for f in files:
+            k = os.path.normcase(os.path.abspath(f))
+            if k in seen or not os.path.isfile(f):
+                continue
+            seen.add(k)
+            out.append(f)
+        return out
+
+    @staticmethod
+    def _norm_srv(x):
+        return re.sub(r"[^a-z0-9]+", "", str(x or "").lower())
+
+    def _names_in(self, path):
+        """Servernamen, die in einer servers.dat stehen (Text in UTF-16)."""
+        try:
+            raw = open(path, "rb").read()
+        except OSError:
+            return set()
+        return {m.decode("utf-16-le").strip() for m in re.findall(rb"(?:[\x20-\x7e]\x00){4,64}", raw)}
+
+    def resolve_server(self, t, files=None):
+        """(Datei, genauer Servername) einer Serverliste, die den Server des Kontos kennt – auch bei anderer
+        Schreibweise (z. B. „Upcomers“ → „Upcomers-Server“). Sonst (None, None, [ähnliche Namen])."""
+        want = self._norm_srv(t.get("server"))
+        if not want:
+            return None, None, []
+        files = files if files is not None else self._server_files()
+        files = sorted(files, key=lambda f: os.path.getmtime(f) if os.path.isfile(f) else 0, reverse=True)
+        for f in files:   # 1) genau so geschrieben
+            if self._knows_server(f, t):
+                return f, str(t.get("server")).strip(), []
+        exact, prefix = [], []
+        for f in files:   # 2) gleiche Buchstaben/Zahlen, andere Schreibweise
+            for n in self._names_in(f):
+                k = self._norm_srv(n)
+                if k == want:
+                    exact.append((f, n))
+                elif len(want) >= 4 and k.startswith(want) and re.fullmatch(r"(server|live|real|trade|trading)?\d*", k[len(want):] or ""):
+                    prefix.append((f, n))
+        if exact:
+            return exact[0][0], exact[0][1], []
+        names = sorted({n for _, n in prefix})
+        if len(names) == 1:
+            return next(f for f, n in prefix if n == names[0]), names[0], []
+        if not names:   # Notnagel: Liste lässt sich nicht in Namen zerlegen, enthält den Namen aber
+            raw_name = str(t.get("server")).strip()
+            for f in files:
+                try:
+                    raw = open(f, "rb").read()
+                except OSError:
+                    continue
+                if any(raw_name.encode(enc) in raw for enc in ("utf-16-le", "utf-8")):
+                    return f, raw_name, []
+        words = [w for w in re.split(r"[^a-z0-9]+", str(t.get("server") or "").lower()) if len(w) >= 4] or [want[:5]]
+        similar = sorted({n for f in files for n in self._names_in(f) if any(w in n.lower() for w in words) and "-" in n})[:6]
+        return None, None, similar or names
+
+    def server_known(self, t):
+        dst = self.folder(t)
+        cur = [os.path.join(dst, c, "servers.dat") for c in ("Config", "config") if os.path.isfile(os.path.join(dst, c, "servers.dat"))]
+        return bool(cur) and self.resolve_server(t, cur)[0] is not None
+
     def _ensure_servers(self, t):
         """Serverliste der Kopie: fehlt sie, übernehmen. Kennt sie den Server des Kontos nicht, aber ein anderes MT5
-        auf diesem Rechner schon, dessen Liste nachholen (z. B. nachdem man sich dort einmal angemeldet hat)."""
+        auf diesem Rechner (oder eine andere Kopie der App) schon, dessen Liste nachholen. Eine abweichende Schreibweise
+        des Servernamens wird dabei automatisch berichtigt."""
         import shutil
         dst = self.folder(t)
+        st = self.state.setdefault(t["id"], {})
         cur = next((os.path.join(dst, c, "servers.dat") for c in ("Config", "config") if os.path.isfile(os.path.join(dst, c, "servers.dat"))), None)
+        f, name, similar = self.resolve_server(t, [cur] if cur else [])
+        if not f:
+            f, name, similar = self.resolve_server(t)
+        if f and name and name != str(t.get("server") or "").strip():
+            self._say(f"MT5 „{t['name']}“: Server heißt genau „{name}“ (eingetragen war „{t.get('server')}“) – wird so benutzt")
+            t["server"] = name
+        if not f:
+            st["need_search"] = True
+            st["error"] = (f"Neuer Server „{t.get('server')}“: Kein MT5 auf diesem Rechner kennt ihn bisher. Einmal im MT5-Fenster von "
+                           f"„{t['name']}“: Datei → „Bei Handelskonto anmelden“ → im Feld „Server“ den Firmennamen eintippen, "
+                           "MT5 sucht ihn dann selbst im Internet → Server auswählen, Login und Passwort eingeben, OK. "
+                           "Die App merkt das innerhalb weniger Sekunden und richtet den Rest automatisch ein – auch für weitere Konten dieser Firma."
+                           + (f" Ähnliche bekannte Server: {', '.join(similar)}." if similar else ""))
+            if not cur and self.copy_servers(t):
+                self._say(f"MT5 „{t['name']}“: Serverliste der Firma übernommen (Server selbst noch unbekannt)")
+            return
+        if st.get("need_search"):
+            st["need_search"] = False
+            st["error"] = ""
+        if cur and os.path.normcase(os.path.abspath(f)) == os.path.normcase(os.path.abspath(cur)):
+            return
         if not cur:
-            if self.copy_servers(t):
-                self._say(f"MT5 „{t['name']}“: Serverliste der Firma übernommen")
+            d = os.path.join(dst, "Config")
+            os.makedirs(d, exist_ok=True)
+            try:
+                shutil.copy2(f, os.path.join(d, "servers.dat"))
+                self._say(f"MT5 „{t['name']}“: Serverliste mit „{t.get('server')}“ übernommen")
+            except OSError:
+                pass
             return
-        if self._knows_server(cur, t):
-            return
-        src = self._server_file_knowing(t)
+        src = f
         if src and os.path.normcase(src) != os.path.normcase(cur):
             try:
                 shutil.copy2(cur, cur + ".vorher")   # nichts still überschreiben
@@ -1033,6 +1138,9 @@ class Mt5Terminals:
             raw = open(path, "rb").read()
         except OSError:
             return False
+        names = {m.decode("utf-16-le").strip() for m in re.findall(rb"(?:[\x20-\x7e]\x00){4,64}", raw)}
+        if names:   # genauer Name, nicht nur ein Teil davon („Upcomers“ ist nicht „Upcomers-Server“)
+            return name in names
         return any(name.encode(enc) in raw for enc in ("utf-16-le", "utf-8"))
 
     def _server_file_knowing(self, t):
@@ -1212,7 +1320,7 @@ class Mt5Terminals:
             fake = os.environ.get("FVG_MT5_LAUNCH")   # nur für Tests: nachgebautes MT5
             if os.name == "nt" and os.environ.get("FVG_SERVICE") and not fake:
                 user = self._start_as_user(t, self.exe_of(dst), dst, ini)
-                st.update(started=time.time(), pid=0, manual_stop=False, user=user, error="")
+                st.update(started=time.time(), pid=0, manual_stop=False, user=user, error=st.get("error", "") if st.get("need_search") else "")
                 self._ps = (0, {})
                 self._scrub_later(t, ini)
                 self._say(f"MT5 „{t['name']}“ ({t['login']}) im Benutzerkonto {user} gestartet ({reason})")
@@ -1230,7 +1338,7 @@ class Mt5Terminals:
                 si.wShowWindow = 7                 # minimiert, ohne den Fokus zu nehmen
                 kw = {"startupinfo": si, "creationflags": 0x00000008 | 0x00000200}   # unabhängig von der App
             self._procs[t["id"]] = subprocess.Popen(cmd, cwd=dst, close_fds=True, **kw)
-            st.update(started=time.time(), pid=self._procs[t["id"]].pid, manual_stop=False, error="")
+            st.update(started=time.time(), pid=self._procs[t["id"]].pid, manual_stop=False, error=st.get("error", "") if st.get("need_search") else "")
             self._ps = (0, {})
 
             self._scrub_later(t, ini)
@@ -1369,6 +1477,25 @@ Write-Output ('OK ' + $u)
             if (accounts.get(str(t["login"])) or {}).get("online"):
                 st["restarts"] = 0
                 st["error"] = ""   # läuft und meldet sich: alte Fehlermeldungen sind erledigt
+                st["need_search"] = False
+                continue
+            if st.get("need_search"):
+                # Neuer Server: warten, bis er in MT5 gesucht wurde (MT5-Fenster nicht neu starten, sonst ist die Suche weg)
+                if time.time() - st.get("srv_check", 0) < 5:
+                    continue
+                st["srv_check"] = time.time()
+                if self.resolve_server(t)[0] is None:
+                    continue
+                self._say(f"MT5 „{t['name']}“: Server „{t.get('server')}“ ist jetzt bekannt – melde automatisch an")
+                st["need_search"] = False
+                st["error"] = ""
+                try:
+                    if self.running(t):
+                        self.stop(t, manual=False)
+                    st["stopped"] = 0
+                    self.start(t, reason="Server gefunden")
+                except BrokerError as e:
+                    st["error"] = str(e)
                 continue
             if st.get("manual_stop"):
                 continue   # von Hand beendet: bleibt aus, bis jemand „Starten“ drückt

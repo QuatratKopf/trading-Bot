@@ -1,6 +1,6 @@
 {
-  "version": "3.35.0",
-  "file": "releases/FVG-Trader-3.35.0.cmd",
-  "sha256": "e36f409499983d9a1893a40b7d196135e1c6a42f4161f6c232f23f7dddcb30fe",
-  "notes": "Chart im TradingView-Look: blaue/weiße Kerzen, dunkelblauer Hintergrund, Preisschild mit Countdown, laufende Kerze bewegt sich jede Sekunde"
+  "version": "3.36.0",
+  "file": "releases/FVG-Trader-3.36.0.cmd",
+  "sha256": "94a7452875b0fd354597168e4888c932cdc09baac15d940b71ad2255dd2d8548",
+  "notes": "MT5: neue Server werden überall auf dem Rechner gesucht (auch in anderen Konten-Kopien), Schreibweise automatisch berichtigt; ganz neuer Server: einmal in MT5 suchen, Rest automatisch"
 }
