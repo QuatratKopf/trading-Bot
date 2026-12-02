@@ -1707,6 +1707,9 @@ class Mt5Broker:
             if not spec:
                 warnings.append(f"MT5-Konto {login}: Symbol {sym_a} nicht gefunden (Name prüfen unter Einstellungen → MetaTrader 5), Trade dort ausgelassen")
                 continue
+            if str(a.get("margin_mode")) == "0" and any(p_["symbol"] == sym_a and p_["magic"] == MT5_BOT_MAGIC for p_ in a.get("positions") or []):
+                warnings.append(f"MT5-Konto {login}: Netting-Konto mit schon offener Bot-Position in {sym_a} – MT5 würde beide zusammenlegen, Trade dort ausgelassen")
+                continue
             spb = mt5_spread_block(c, spec)
             if spb:
                 warnings.append(f"MT5-Konto {login}: {spb}, Trade dort ausgelassen")
@@ -1778,6 +1781,17 @@ class Mt5Broker:
                     r["ok"] = False
                     r["error"] = ("Order wurde in MT5 ausgeführt, aber die Position ist der App unbekannt. "
                                   "Bitte in MT5 prüfen und bei Bedarf von Hand schließen")
+            if r.get("ok") and r.get("ticket") not in (None, "", "0") and int(self.link._num(r.get("ticket"))) in before.get(lg, set()):
+                # MT5 meldet das Ticket einer schon offenen Position: neue Position suchen (Hedging) bzw. zusammengelegt (Netting)
+                if str((accs.get(lg) or {}).get("margin_mode")) == "0":
+                    warnings.append(f"MT5-Konto {lg}: Netting-Konto – MT5 hat den Trade mit der offenen Position zusammengelegt")
+                else:
+                    pos = self._find_new_position(lg, plan[lg]["symbol"], MT5_BOT_MAGIC, before.get(lg, set()), side, wait=5.0)
+                    if pos:
+                        r["ticket"], r["price"], r["volume"] = str(pos["ticket"]), str(pos["price"]), str(pos["volume"])
+                    else:
+                        r["ok"] = False
+                        r["error"] = "MT5 meldete die Nummer einer schon offenen Position, die neue ist nicht zu finden – bitte in MT5 prüfen"
             if r.get("ok") and r.get("margin_cut"):
                 warnings.append(f"MT5-Konto {lg}: zu wenig freie Margin, Lots verkleinert ({r['margin_cut'].replace('>', ' → ')})")
             if r.get("ok") and r.get("ticket") and r.get("ticket") != "0":

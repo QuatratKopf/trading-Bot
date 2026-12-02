@@ -24,7 +24,7 @@ input long InpMagic    = 260626;  // Magic-Nummer fuer Bot-Orders
 input int  InpSlippage = 30;      // Erlaubte Abweichung beim Einstieg (Punkte)
 input int  InpHistDays = 120;     // Tage Handelshistorie fuer die App (Challenge und Auszahlung)
 
-#define BRIDGE_VERSION "2.11"
+#define BRIDGE_VERSION "2.12"
 
 CTrade   trade;
 string   DIR = "FVG\\";
@@ -229,13 +229,22 @@ double NormVol(string sym, double vol)
 
 ulong FindPosition(string sym, string comment)
   {
+   // die NEUESTE Position mit Symbol und Kommentar (mehrere Bot-Trades haben denselben Kommentar)
+   ulong best = 0;
+   long best_t = 0;
    for(int i = PositionsTotal() - 1; i >= 0; i--)
      {
       ulong t = PositionGetTicket(i);
-      if(t > 0 && PositionGetString(POSITION_SYMBOL) == sym && PositionGetString(POSITION_COMMENT) == comment)
-         return(t);
+      if(t == 0 || PositionGetString(POSITION_SYMBOL) != sym || PositionGetString(POSITION_COMMENT) != comment)
+         continue;
+      long tm = PositionGetInteger(POSITION_TIME_MSC);
+      if(tm > best_t)
+        {
+         best_t = tm;
+         best = t;
+        }
      }
-   return(0);
+   return(best);
   }
 
 ulong FindNewest(string sym, long magic)
@@ -426,6 +435,9 @@ string DoOpen(string &keys[], string &vals[])
                Print("FVG-Bridge: Stop/Ziel konnte nicht an den Einstieg angepasst werden: ", trade.ResultRetcodeDescription());
         }
      }
+   // Einstiegskurs DIESES Auftrags (bei Netting ist der Positionskurs ein Durchschnitt mehrerer Trades)
+   if(deal > 0 && HistoryDealSelect(deal) && HistoryDealGetDouble(deal, DEAL_PRICE) > 0)
+      price = HistoryDealGetDouble(deal, DEAL_PRICE);
    return("ok=1\r\n" + note + "ticket=" + IntegerToString((long)ticket) + "\r\nprice=" + DoubleToString(price, digits) +
           "\r\nvolume=" + DoubleToString(vol, 2) + "\r\n");
   }
@@ -715,6 +727,7 @@ void WriteStatus()
    s += "balance=" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + "\r\n";
    s += "equity=" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) + "\r\n";
    s += "trade_allowed=" + (can ? "1" : "0") + "\r\n";
+   s += "margin_mode=" + IntegerToString(AccountInfoInteger(ACCOUNT_MARGIN_MODE)) + "\r\n";   // 0 = Netting, 2 = Hedging
    s += "connected=" + (TerminalInfoInteger(TERMINAL_CONNECTED) != 0 ? "1" : "0") + "\r\n";
    s += "time=" + IntegerToString((long)TimeGMT()) + "\r\n";
    s += "srv=" + IntegerToString((long)TimeTradeServer()) + "\r\n";   // Serverzeit: daraus rechnet die App den Handelstag wie in MT5

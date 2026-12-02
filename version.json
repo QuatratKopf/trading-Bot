@@ -1,6 +1,6 @@
 {
-  "version": "3.36.3",
-  "file": "releases/FVG-Trader-3.36.3.cmd",
-  "sha256": "1ae219e4aa5b3395101c39bdbc7528c51e2613de9bfa2e785740e7e9aad43ee8",
-  "notes": "Orders: FVG-Bridge 2.11 – Chart-Kerzen bremsen Aufträge nicht mehr; zu spät gemeldete Positionen werden in MT5 gefunden und übernommen"
+  "version": "3.36.4",
+  "file": "releases/FVG-Trader-3.36.4.cmd",
+  "sha256": "4f4551366429360a0c077d6565da3bb7da114664cd1968786b00f75231212283",
+  "notes": "Mehrere offene Trades: jeder zeigt eigenen Gewinn und eigene Punkte; FVG-Bridge 2.12 ordnet neue Positionen sicher zu, Netting-Konten werden erkannt"
 }

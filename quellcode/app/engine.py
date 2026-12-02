@@ -2008,11 +2008,21 @@ class Engine:
                 continue
             found = True
             names.append(self.mt5_broker_name(lg))
-            profit += mp.get("profit") or 0
             spec = (st.get("symbols") or {}).get(mp["symbol"]) or {}
             now = spec.get("bid") if pos["side"] == "long" else spec.get("ask")
-            if last is None and now and mp.get("price"):
-                last, ts = pos["entry"] + (now - mp["price"]), st.get("seen")
+            ent = a.get("entry") or mp.get("price")   # eigener Einstieg dieses Trades (nicht der Durchschnitt mehrerer)
+            share = 1.0
+            if a.get("lots") and mp.get("volume") and a["lots"] < mp["volume"] - 1e-9:
+                share = a["lots"] / mp["volume"]   # MT5-Position gehört mehreren Trades (Netting): Anteil nach Lots
+            if share < 1 and now and ent and mp.get("price") and now != mp["price"]:
+                # Anteil am Gewinn: Gewinn je Punkt der ganzen Position × Lots-Anteil × eigene Punkte
+                d_ = 1 if pos["side"] == "long" else -1
+                per_pt = (mp.get("profit") or 0) / ((now - mp["price"]) * d_)
+                profit += per_pt * share * (now - ent) * d_
+            else:
+                profit += mp.get("profit") or 0
+            if last is None and now and ent:
+                last, ts = pos["entry"] + (now - ent), st.get("seen")
         return (last, ts, round(profit, 2), names) if found else None
 
     def mt5_broker_name(self, lg):
