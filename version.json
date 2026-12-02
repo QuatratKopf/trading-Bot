@@ -1,6 +1,6 @@
 {
-  "version": "3.36.1",
-  "file": "releases/FVG-Trader-3.36.1.cmd",
-  "sha256": "ec384b8c06019db45c8b37386774554f8a5ce03b1d72ea561504e8793d1911ed",
-  "notes": "Chart: Sprung aus den Bot-Entscheidungen klappt auch, während der Chart noch lädt; ältere Tage als 5 Tage automatisch mit TradingView-Kerzen"
+  "version": "3.36.2",
+  "file": "releases/FVG-Trader-3.36.2.cmd",
+  "sha256": "bdd0fe64b4c2f5364d8cd39a6b1c2c54f11bb2041bb0ea518281bfdd420a3b5c",
+  "notes": "Chart: lädt unabhängig vom Bot (wartet nicht mehr auf MT5-Aufträge), Ladehinweis, Zeitlimit mit automatischem neuem Versuch, langsame Ladezeiten im Protokoll"
 }

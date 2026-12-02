@@ -4963,6 +4963,16 @@ class Engine:
                 "note": note, "tick": tick, "from": a * 1000, "to": b * 1000, "live": d == last,
                 "src": "mt5", "src_name": f"{self.mt5_broker_name(login)} · {sym}"}
 
+    def chart_view_timed(self, fam=None, day=None, tf_min=5, src="tv"):
+        """chart_view mit Zeitmessung: dauert es ungewöhnlich lange, steht es im Protokoll (zur Fehlersuche)."""
+        t0 = time.time()
+        try:
+            return self.chart_view(fam, day, tf_min, src)
+        finally:
+            dt_ = time.time() - t0
+            if dt_ > 3:
+                self.db.log(f"Chart langsam: {dt_:.1f} s ({fam or 'auto'}, {day or 'heute'}, {tf_min} Min, Quelle {src})", "warn")
+
     def chart_live(self, fam, tf_min, src="tv"):
         """Schnelle Live-Daten für den Chart (jede Sekunde): letzter Kurs und die laufende Kerze."""
         tf = int(tf_min) * 60000

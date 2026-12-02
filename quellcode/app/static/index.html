@@ -1187,9 +1187,14 @@ const dtm = ts => new Date(ts * 1000).toLocaleString("de-DE", {day: "2-digit", m
 const setHash = t => { try { history.replaceState(null, "", "#" + t); } catch (e) { location.hash = t; } };
 let S = null, TAB = "cockpit", pendingKey = null, seenPending = new Set(), firstLoad = true, settingsDirty = false;
 
-async function api(path, body) {
+async function api(path, body, timeoutMs) {
   const opt = body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json", "X-Requested-With": "fvg"}, body: JSON.stringify(body)};
-  const r = await fetch(path, opt);
+  let tm = null;
+  if (timeoutMs && window.AbortController) { const ac = new AbortController(); opt.signal = ac.signal; tm = setTimeout(() => ac.abort(), timeoutMs); }
+  let r;
+  try { r = await fetch(path, opt); }
+  catch (e) { if (e && e.name === "AbortError") throw new Error("Keine Antwort von der App (Zeitüberschreitung) – versuche es gleich noch einmal"); throw e; }
+  finally { if (tm) clearTimeout(tm); }
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && !path.startsWith("/api/login")) { showLogin(); throw new Error("Bitte anmelden"); }
   if (!r.ok) throw new Error(j.error || "Fehler " + r.status);
@@ -1749,13 +1754,13 @@ function chartPage() {
   <section class="cv">
     <div class="cv-bar">
       <label class="cv-f"><span>Inst</span><select id="cvFam">${(d ? d.fams : ["NQ"]).map(f => `<option ${d && d.fam === f ? "selected" : ""}>${f}</option>`).join("")}</select></label>
-      <div class="cv-f"><span>Tag</span><button class="ibtn" id="cvPrev" aria-label="Vortag">‹</button><input type="date" id="cvDay" value="${d ? d.day : ""}" ${d && d.first ? `min="${d.first}" max="${d.last}"` : ""}><button class="ibtn" id="cvNext" aria-label="Nächster Tag">›</button></div>
+      <div class="cv-f"><span>Tag</span><button class="ibtn" id="cvPrev" aria-label="Vortag">‹</button><input type="date" id="cvDay" value="${d ? d.day : /^\d{4}-/.test(CV.day) ? CV.day : ""}" ${d && d.first ? `min="${d.first}" max="${d.last}"` : ""}><button class="ibtn" id="cvNext" aria-label="Nächster Tag">›</button></div>
       <div class="cv-f"><span>Kerzen</span><div class="cv-tf">${[["tv", "TradingView"], ["mt5", "MT5"]].map(([k, l]) => `<button type="button" data-src="${k}" aria-pressed="${cvSrc() === k}">${l}</button>`).join("")}</div></div>
       <div class="cv-f"><span>TF</span><div class="cv-tf">${[1, 2, 3, 5, 15, 30, 60, 240].map(t => `<button type="button" data-tf="${t}" aria-pressed="${CV.tf === t}">${t < 60 ? t + "m" : t / 60 + "h"}</button>`).join("")}</div></div>
       <span class="cv-info mono" id="cvInfo"></span>
     </div>
     <div class="cv-main">
-      <div class="cv-wrap" id="cvWrap"><canvas id="cvC" tabindex="0" aria-label="Kerzen-Chart"></canvas><div class="cv-ohlc mono" id="cvO"></div><div class="cv-msg" id="cvMsg" hidden></div></div>
+      <div class="cv-wrap" id="cvWrap"><canvas id="cvC" tabindex="0" aria-label="Kerzen-Chart"></canvas><div class="cv-ohlc mono" id="cvO"></div><div class="cv-msg" id="cvMsg" ${d ? "hidden" : ""}>${d ? "" : "Chart wird geladen …"}</div></div>
       <aside class="cv-side">
         <div class="cv-sec"><h3>Details</h3><div id="cvI" class="cv-insp"><p class="hint">Einen Trade oder ein Signal anklicken, dann siehst du hier alles dazu. Tipp: Im Cockpit unter „Entscheidungen des Bots“ auf einen Eintrag klicken, dann springt der Chart direkt dorthin.</p></div></div>
         <div class="cv-sec"><h3>Ebenen</h3><div class="cv-lay" id="cvL"></div></div>
@@ -1786,7 +1791,7 @@ async function cvLoad(reset) {
   const asked = want();
   try {
     const follow = CV.day === "last" || (CV.data && CV.data.day === CV.day && CV.data.day === CV.data.last && !CV.focus);
-    const d = await api(`/api/chartview/${CV.fam}/${follow ? "last" : CV.day}/${CV.tf}?src=${cvSrc()}`);
+    const d = await api(`/api/chartview/${CV.fam}/${follow ? "last" : CV.day}/${CV.tf}?src=${cvSrc()}`, undefined, 20000);
     if (want() !== asked) { CV.busy = false; return cvLoad(true); }   // inzwischen etwas anderes gewählt: alte Antwort verwerfen
     if (follow) CV.day = "last";
     CV.at = Date.now();
@@ -1820,6 +1825,7 @@ async function cvLoad(reset) {
   cvResize(); cvDraw(); if (CV.sel) cvInspector();
   clearTimeout(CV.timer);
   const inTrade = d && (S.positions || []).some(p => p.root && (p.root === d.fam || p.root === "M" + d.fam));
+  if (CV.err) CV.timer = setTimeout(() => { if (TAB === "chart") cvLoad(!CV.data); }, 5000);   // Fehler: in 5 s noch einmal
   const followLast = d && d.day === d.last;
   if (d && (d.live || followLast)) {
     const tick = () => { if (TAB !== "chart") return; if (document.hidden) { CV.timer = setTimeout(tick, 5000); return; } cvLoad(false); };
@@ -1833,7 +1839,7 @@ setInterval(async () => {
   if (TAB !== "chart" || document.hidden || !d || !d.live || !d.candles || !d.candles.length || CV.liveBusy || !$("#cvC")) return;
   CV.liveBusy = true;
   try {
-    const r = await api(`/api/chartlive/${d.fam}/${d.tf}?src=${d.src || "tv"}`);
+    const r = await api(`/api/chartlive/${d.fam}/${d.tf}?src=${d.src || "tv"}`, undefined, 4000);
     if (r.ok && CV.data === d) {
       const cs = d.candles, last = cs[cs.length - 1];
       if (r.bar) {
