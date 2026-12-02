@@ -1,6 +1,6 @@
 {
-  "version": "3.34.1",
-  "file": "releases/FVG-Trader-3.34.1.cmd",
-  "sha256": "933a72d1010298eb5cbcde4bf0c51714201247b26e2a6a1c031f0366cbfb6e4f",
-  "notes": "Chart: aktualisiert sich zuverlässig (auch nach Minimieren und Tab-Wechsel) und springt um Mitternacht auf den neuen Handelstag; Hinweis, wenn MT5 keine neuen Kerzen liefert"
+  "version": "3.35.0",
+  "file": "releases/FVG-Trader-3.35.0.cmd",
+  "sha256": "e36f409499983d9a1893a40b7d196135e1c6a42f4161f6c232f23f7dddcb30fe",
+  "notes": "Chart im TradingView-Look: blaue/weiße Kerzen, dunkelblauer Hintergrund, Preisschild mit Countdown, laufende Kerze bewegt sich jede Sekunde"
 }

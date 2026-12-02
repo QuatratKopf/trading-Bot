@@ -4954,6 +4954,26 @@ class Engine:
                 "note": note, "tick": tick, "from": a * 1000, "to": b * 1000, "live": d == last,
                 "src": "mt5", "src_name": f"{self.mt5_broker_name(login)} · {sym}"}
 
+    def chart_live(self, fam, tf_min, src="tv"):
+        """Schnelle Live-Daten für den Chart (jede Sekunde): letzter Kurs und die laufende Kerze."""
+        tf = int(tf_min) * 60000
+        now_ms = time.time() * 1000
+        start = now_ms - now_ms % tf
+        if src == "mt5":
+            got = self._chart_mt5_src(fam)
+            if not got:
+                return {"ok": False}
+            lg, sym, rows = got
+            part = [r for r in rows[-(int(tf_min) + 2):] if r[0] >= start]
+            spec = ((self.mt5_link.accounts().get(lg) or {}).get("symbols") or {}).get(sym) or {}
+            bar = [start, part[0][1], max(r[2] for r in part), min(r[3] for r in part), part[-1][4]] if part else None
+            px_ = spec.get("bid") or (bar and bar[4])
+            if bar and px_:
+                bar[2], bar[3], bar[4] = max(bar[2], px_), min(bar[3], px_), px_
+            return {"ok": True, "price": px_, "ts": now_ms, "bar": bar}
+        lp, lts = self.last_price(fam)
+        return {"ok": lp is not None, "price": lp, "ts": (lts or 0) * 1000, "bar": None}
+
     def _chart_sessions(self, a, b):
         out = []
         day = ny_time(a).date()

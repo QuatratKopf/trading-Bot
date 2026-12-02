@@ -1548,6 +1548,13 @@ def chartview(h, fam, day, tf):
         h._send(200, engine.chart_view(None if fam == "auto" else fam, None if day == "last" else day, int(tf), src))
 
 
+@route("GET", r"/api/chartlive/(NQ|ES)/(1|2|3|5|15|30|60|240)")
+def chartlive(h, fam, tf):
+    src = "mt5" if "src=mt5" in (h.path.split("?", 1) + [""])[1] else "tv"
+    with engine.lock:
+        h._send(200, engine.chart_live(fam, int(tf), src))
+
+
 def main():
     global SRV
     srv = None

@@ -1067,9 +1067,10 @@ details.set-sec[open] .s-ic{background:var(--ink);color:var(--ink-fg)}
 .cv-info{font-size:12.5px;color:var(--muted)} .cv-info b{color:var(--fg)} .cv-info b.acc,.cv-info .live{color:var(--accent)}
 .cv-hint{margin-left:auto;font-size:11.5px;color:var(--muted)}
 .cv-main{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:14px}
-.cv-wrap{position:relative;height:calc(100vh - 250px);min-height:440px;border:1px solid var(--line);background:var(--surface);border-radius:var(--r);overflow:hidden;box-shadow:var(--shadow)}
+.cv-wrap{position:relative;height:calc(100vh - 250px);min-height:440px;border:1px solid var(--line);background:#fff;border-radius:var(--r);overflow:hidden;box-shadow:var(--shadow)}
 .cv-wrap canvas{display:block;cursor:crosshair;touch-action:none;outline:none}
-.cv-ohlc{position:absolute;left:12px;top:10px;font-size:11.5px;color:var(--muted);pointer-events:none;background:var(--glass);backdrop-filter:blur(6px);padding:3px 9px;border-radius:999px}
+:root[data-theme="dark"] .cv-wrap{background:#131722;border-color:#2a2e39}
+.cv-ohlc{position:absolute;left:10px;top:8px;font-size:12px;color:#787b86;pointer-events:none;padding:2px 4px;font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,Ubuntu,sans-serif}
 .cv-ohlc b{color:var(--fg);margin-right:6px} .cv-ohlc .acc{color:var(--accent)} .cv-ohlc span{color:var(--fg)}
 .cv-msg{position:absolute;left:50%;top:40%;transform:translate(-50%,-50%);background:var(--surface);border:1px solid var(--line);padding:14px 18px;border-radius:var(--r-s);color:var(--muted);max-width:70%;text-align:center;box-shadow:var(--shadow)}
 .cv-side{display:flex;flex-direction:column;gap:14px;max-height:calc(100vh - 250px);overflow:auto}
@@ -1821,6 +1822,32 @@ async function cvLoad(reset) {
   }
 }
 
+// Jede Sekunde: laufende Kerze und Preis-Schild live bewegen (wie in TradingView)
+setInterval(async () => {
+  const d = CV.data;
+  if (TAB !== "chart" || document.hidden || !d || !d.live || !d.candles || !d.candles.length || CV.liveBusy || !$("#cvC")) return;
+  CV.liveBusy = true;
+  try {
+    const r = await api(`/api/chartlive/${d.fam}/${d.tf}?src=${d.src || "tv"}`);
+    if (r.ok && CV.data === d) {
+      const cs = d.candles, last = cs[cs.length - 1];
+      if (r.bar) {
+        if (last[0] === r.bar[0]) cs[cs.length - 1] = r.bar;
+        else if (r.bar[0] > last[0]) {
+          const atRight = CV.v && CV.v.i1 >= cs.length - 0.5;
+          cs.push(r.bar);
+          if (atRight) { CV.v.i0 += 1; CV.v.i1 += 1; }
+        }
+      } else if (r.price != null && cs.length - 1 >= (d.real ?? cs.length)) {
+        last[4] = r.price; last[2] = Math.max(last[2], r.price); last[3] = Math.min(last[3], r.price);
+      }
+      if (r.price != null) d.live_px = {price: r.price, ts: r.ts};
+    }
+  } catch (e) {}
+  CV.liveBusy = false;
+  if (TAB === "chart" && CV.data === d) cvDraw();
+}, 1000);
+
 document.addEventListener("visibilitychange", () => { if (!document.hidden && TAB === "chart" && CV.data && Date.now() - (CV.at || 0) > 15000) cvLoad(false); });
 
 function cvResetView() {
@@ -1929,9 +1956,12 @@ function cvIdx(ms) {
 function cvColors() {
   const s = getComputedStyle(document.documentElement), g = k => s.getPropertyValue(k).trim();
   const dk = theme() === "dark";
-  return {bg: g("--surface"), line: g("--line"), fg: g("--fg"), muted: g("--muted"), acc: g("--accent"), pos: g("--pos"), neg: g("--neg"), mono: g("--f-mono"), dk,
-    tip: dk ? "#2a2a2e" : "#121215", tipFg: "#fff", trade: dk ? "rgba(255,106,61,.9)" : "rgba(240,86,43,.95)", zz: dk ? "rgba(255,154,92,.7)" : "rgba(240,86,43,.6)",
-    mid: dk ? "rgba(217,210,195,.55)" : "rgba(90,90,100,.55)", cross: dk ? "rgba(217,210,195,.35)" : "rgba(18,18,21,.3)", sessLine: dk ? "rgba(160,160,160,.25)" : "rgba(18,18,21,.14)",
+  return {bg: dk ? "#131722" : "#ffffff", line: dk ? "rgba(42,46,57,.9)" : "#f0f3fa", axis: dk ? "#2a2e39" : "#e0e3eb", fg: dk ? "#d1d4dc" : "#131722", muted: dk ? "#787b86" : "#787b86",
+    axTxt: dk ? "#b2b5be" : "#131722", acc: g("--accent"), pos: g("--pos"), neg: g("--neg"), mono: g("--f-mono"), dk,
+    font: "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif",
+    up: "#2962ff", dn: dk ? "#d1d4dc" : "#2a2e39", dnFg: dk ? "#131722" : "#ffffff",
+    tip: dk ? "#363a45" : "#131722", tipFg: "#fff", trade: dk ? "rgba(255,106,61,.9)" : "rgba(240,86,43,.95)", zz: dk ? "rgba(255,154,92,.7)" : "rgba(240,86,43,.6)",
+    mid: dk ? "rgba(217,210,195,.55)" : "rgba(90,90,100,.55)", cross: dk ? "rgba(149,152,161,.6)" : "rgba(19,23,34,.35)", sessLine: dk ? "rgba(160,160,160,.25)" : "rgba(18,18,21,.14)",
     hh: dk ? "#7fd9a8" : "#13a052", ll: dk ? "#f2918a" : "#e5484d", pool: dk ? "#7aa7ff" : "#3366e0", accA: dk ? "rgba(255,106,61,.5)" : "rgba(240,86,43,.5)"};
 }
 
@@ -1942,7 +1972,7 @@ function cvDraw() {
   const C = cvColors(), d = CV.data, cs = d.candles, L = d.layers, tf = d.tf * 60000;
   const AX = 72, TX = 22, pw = W - AX, ph = H - TX;
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
-  ctx.font = `11px ${C.mono}`;
+  ctx.font = `12px ${C.font}`;
   if (!cs.length) return;
   const i0 = CV.v.i0, i1 = CV.v.i1, bw = pw / (i1 - i0);
   const X = i => (i - i0) * bw;           // linke Kante von Kerze i
@@ -2015,14 +2045,11 @@ function cvDraw() {
   // Kerzen
   const cw = Math.max(1, Math.min(14, bw * 0.68));
   for (let i = Math.max(0, Math.floor(i0) - 1); i < Math.min(cs.length, Math.ceil(i1) + 1); i++) {
-    const [, o, h, l, c] = cs[i], x = X(i) + bw / 2, up = c >= o, live = i >= (d.real ?? cs.length);
-    ctx.strokeStyle = ctx.fillStyle = up ? C.pos : C.neg;
-    ctx.globalAlpha = live ? 0.6 : 1;
+    const [, o, h, l, c] = cs[i], x = X(i) + bw / 2, up = c >= o;
+    ctx.strokeStyle = ctx.fillStyle = up ? C.up : C.dn;
     ctx.beginPath(); ctx.moveTo(Math.round(x) + .5, Y(h)); ctx.lineTo(Math.round(x) + .5, Y(l)); ctx.stroke();
     const yo = Y(o), yc = Y(c);
-    if (live) { ctx.setLineDash([2, 2]); ctx.strokeRect(Math.round(x - cw / 2) + .5, Math.min(yo, yc) + .5, Math.max(1, Math.round(cw)), Math.max(1, Math.abs(yc - yo))); ctx.setLineDash([]); }
-    else ctx.fillRect(Math.round(x - cw / 2), Math.min(yo, yc), Math.max(1, Math.round(cw)), Math.max(1, Math.abs(yc - yo)));
-    ctx.globalAlpha = 1;
+    ctx.fillRect(Math.round(x - cw / 2), Math.min(yo, yc), Math.max(1, Math.round(cw)), Math.max(1, Math.abs(yc - yo)));
   }
   // Zickzack + Struktur
   if (on("zigzag") && L.zigzag.length > 1) {
@@ -2055,8 +2082,8 @@ function cvDraw() {
   ctx.restore();
   // Achsen
   ctx.fillStyle = C.bg; ctx.fillRect(pw, 0, AX, H); ctx.fillRect(0, ph, W, TX);
-  ctx.strokeStyle = C.line; ctx.beginPath(); ctx.moveTo(pw + .5, 0); ctx.lineTo(pw + .5, ph); ctx.moveTo(0, ph + .5); ctx.lineTo(W, ph + .5); ctx.stroke();
-  ctx.fillStyle = C.muted;
+  ctx.strokeStyle = C.axis; ctx.beginPath(); ctx.moveTo(pw + .5, 0); ctx.lineTo(pw + .5, ph); ctx.moveTo(0, ph + .5); ctx.lineTo(W, ph + .5); ctx.stroke();
+  ctx.fillStyle = C.axTxt;
   for (let p = Math.ceil(yr[0] / step) * step; p < yr[1]; p += step) ctx.fillText(pfmt(p), pw + 6, Y(p) + 4);
   // Zeitachse: Abstand nach Zoom
   const minPx = 70, every = [1, 2, 3, 5, 6, 10, 12, 15, 20, 30, 60, 120, 240].find(k => k * bw >= minPx) || 480;
@@ -2071,8 +2098,17 @@ function cvDraw() {
     ctx.textAlign = "center"; ctx.fillText(txt, x, ph + 15); ctx.textAlign = "left";
   }
   // letzter Kurs
-  const lc = d.live_px ? d.live_px.price : cs[cs.length - 1][4], yl = Y(lc);
-  if (yl > 0 && yl < ph) { ctx.fillStyle = C.acc; ctx.fillRect(pw, yl - 8, AX, 16); ctx.fillStyle = "#fff"; ctx.fillText(pfmt(lc), pw + 6, yl + 4); ctx.strokeStyle = C.accA; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(0, Math.round(yl) + .5); ctx.lineTo(pw, Math.round(yl) + .5); ctx.stroke(); ctx.setLineDash([]); }
+  const lastC = cs[cs.length - 1], lc = d.live_px ? d.live_px.price : lastC[4], yl = Y(lc), lup = lc >= lastC[1];
+  if (yl > -20 && yl < ph + 20) {
+    const bg = lup ? C.up : C.dn, fg = lup ? "#fff" : C.dnFg, left = d.live ? lastC[0] + tf - Date.now() : -1;
+    const cd = left > 0 ? (s => (s >= 3600 ? Math.floor(s / 3600) + ":" + String(Math.floor(s / 60) % 60).padStart(2, "0") : String(Math.floor(s / 60)).padStart(2, "0")) + ":" + String(s % 60).padStart(2, "0"))(Math.floor(left / 1000)) : "";
+    ctx.strokeStyle = bg; ctx.setLineDash([1, 3]); ctx.beginPath(); ctx.moveTo(0, Math.round(yl) + .5); ctx.lineTo(pw, Math.round(yl) + .5); ctx.stroke(); ctx.setLineDash([]);
+    const hh = cd ? 32 : 18, y0 = Math.max(0, Math.min(ph - hh, yl - 9));
+    ctx.fillStyle = bg; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(pw + 1, y0, AX - 2, hh, 3) : ctx.rect(pw + 1, y0, AX - 2, hh); ctx.fill();
+    ctx.fillStyle = fg; ctx.font = `600 12px ${C.font}`; ctx.fillText(pfmt(lc), pw + 6, y0 + 13);
+    if (cd) { ctx.font = `12px ${C.font}`; ctx.fillText(cd, pw + 6, y0 + 27); }
+    ctx.font = `12px ${C.font}`;
+  }
   if (sb) {   // Preis-Schilder rechts wie bei TradingView
     const tag = (p, bg) => { const y = Y(p); if (y < -8 || y > ph + 8) return; ctx.fillStyle = bg; ctx.fillRect(pw, y - 8, AX, 16); ctx.fillStyle = "#fff"; ctx.fillText(pfmt(p), pw + 6, y + 4); };
     if (sb.tp) tag(sb.tp, "#089981"); if (sb.sl) tag(sb.sl, "#f23645"); tag(sb.entry, C.dk ? "#5d606b" : "#787b86");
@@ -2091,7 +2127,7 @@ function cvDraw() {
   }
   const [t, o, h, l, c] = cs[k];
   $("#cvO").innerHTML = `<b>${esc(d.fam)} ${d.tf < 60 ? d.tf + "m" : d.tf / 60 + "h"}</b> ${new Date(t).toLocaleString("de-DE", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"})}
-    &nbsp; O <span>${pfmt(o)}</span> H <span>${pfmt(h)}</span> L <span>${pfmt(l)}</span> C <span class="${c >= o ? "pos" : "neg"}">${pfmt(c)}</span>${k >= (d.real ?? cs.length) ? ' <span class="acc">läuft (Live-Kurs)</span>' : ""}`;
+    &nbsp; O <span>${pfmt(o)}</span> H <span>${pfmt(h)}</span> L <span>${pfmt(l)}</span> C <span style="color:${c >= o ? C.up : C.dk ? C.dn : C.neg}">${pfmt(c)}</span> <span style="color:${c >= o ? C.up : C.dk ? C.dn : C.neg}">${(c - o >= 0 ? "+" : "−") + pfmt(Math.abs(c - o))}</span>`;
 }
 
 // Gewählter Trade oder gesehenes Signal als Positions-Box (Einstieg, Stop, Ziel, Zeitraum)
