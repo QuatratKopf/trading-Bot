@@ -1,6 +1,6 @@
 {
-  "version": "3.36.4",
-  "file": "releases/FVG-Trader-3.36.4.cmd",
-  "sha256": "4f4551366429360a0c077d6565da3bb7da114664cd1968786b00f75231212283",
-  "notes": "Mehrere offene Trades: jeder zeigt eigenen Gewinn und eigene Punkte; FVG-Bridge 2.12 ordnet neue Positionen sicher zu, Netting-Konten werden erkannt"
+  "version": "3.37.0",
+  "file": "releases/FVG-Trader-3.37.0.cmd",
+  "sha256": "3a3887a438f0dacf81af62722f9f1a017bdac1b5f7e7b0301732d05067f9c4da",
+  "notes": "Chart wie TradingView: Trades als kleine Pfeile mit Ergebnis, Klick zeigt nur diesen Trade als Positions-Box (Ziel/Stop/Ergebnis beschriftet), Klick daneben hebt auf; flüssigeres Ziehen und Zoomen"
 }
