@@ -1,6 +1,6 @@
 {
-  "version": "3.36.2",
-  "file": "releases/FVG-Trader-3.36.2.cmd",
-  "sha256": "bdd0fe64b4c2f5364d8cd39a6b1c2c54f11bb2041bb0ea518281bfdd420a3b5c",
-  "notes": "Chart: lädt unabhängig vom Bot (wartet nicht mehr auf MT5-Aufträge), Ladehinweis, Zeitlimit mit automatischem neuem Versuch, langsame Ladezeiten im Protokoll"
+  "version": "3.36.3",
+  "file": "releases/FVG-Trader-3.36.3.cmd",
+  "sha256": "1ae219e4aa5b3395101c39bdbc7528c51e2613de9bfa2e785740e7e9aad43ee8",
+  "notes": "Orders: FVG-Bridge 2.11 – Chart-Kerzen bremsen Aufträge nicht mehr; zu spät gemeldete Positionen werden in MT5 gefunden und übernommen"
 }

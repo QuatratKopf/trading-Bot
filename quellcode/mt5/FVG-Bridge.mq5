@@ -24,7 +24,7 @@ input long InpMagic    = 260626;  // Magic-Nummer fuer Bot-Orders
 input int  InpSlippage = 30;      // Erlaubte Abweichung beim Einstieg (Punkte)
 input int  InpHistDays = 120;     // Tage Handelshistorie fuer die App (Challenge und Auszahlung)
 
-#define BRIDGE_VERSION "2.10"
+#define BRIDGE_VERSION "2.11"
 
 CTrade   trade;
 string   DIR = "FVG\\";
@@ -64,6 +64,12 @@ void OnDeinit(const int reason)
   }
 
 //+------------------------------------------------------------------+
+datetime g_bars_t = 0;
+uint     g_bars_ms = 0;
+uint     g_bars_off = 0;      // nach einem zu langsamen Durchlauf: Kerzen eine Weile aussetzen (Auftraege haben Vorrang)
+string   g_bsyms[];
+int      g_bn = 0;
+int      g_boff = 0;
 uint g_last_work = 0;
 int  g_writes = 0;
 
@@ -93,6 +99,8 @@ void Work()
       g_writes++;
       if(g_writes == 10)
          Print("FVG-Bridge: Meldungen an die App laufen (status_", g_login, ".txt wird regelmaessig aktualisiert)");
+      ProcessCommands();   // Auftraege haben Vorrang vor den Chart-Kerzen
+      WriteBars(g_bsyms, g_bn, g_boff);
      }
   }
 
@@ -620,8 +628,14 @@ string SymLine(string sym)
 //+------------------------------------------------------------------+
 //| Kerzen fuer den Chart der App (ab 2.10)                           |
 //+------------------------------------------------------------------+
-datetime g_bars_t = 0;
-uint     g_bars_ms = 0;
+
+// Kerzen nur lesen, wenn MT5 sie fertig hat – sonst wuerde CopyRates im EA auf den Download warten und Auftraege aufhalten
+bool BarsReady(string sym)
+  {
+   if(!SymbolInfoInteger(sym, SYMBOL_SELECT))
+      return(false);
+   return(SeriesInfoInteger(sym, PERIOD_M1, SERIES_SYNCHRONIZED) != 0);
+  }
 
 // Serverzeit minus UTC, auf Viertelstunden gerundet
 int BarOffset()
@@ -631,6 +645,10 @@ int BarOffset()
 
 string BarLine(string sym, int shift, int off)
   {
+   if(g_bars_off != 0 && GetTickCount() - g_bars_off < 600000)
+      return("");
+   if(!BarsReady(sym))
+      return("");
    MqlRates r[];
    if(CopyRates(sym, PERIOD_M1, shift, 1, r) != 1)
       return("");
@@ -644,8 +662,12 @@ void WriteBars(string &syms[], int n, int off)
   {
    if(n <= 0)
       return;
-   datetime t0 = iTime(syms[0], PERIOD_M1, 0);
    uint now = GetTickCount();
+   if(g_bars_off != 0 && now - g_bars_off < 600000)
+      return;
+   if(!BarsReady(syms[0]))
+      return;
+   datetime t0 = (datetime)SeriesInfoInteger(syms[0], PERIOD_M1, SERIES_LASTBAR_DATE);
    if(t0 == g_bars_t && g_bars_ms != 0 && now - g_bars_ms < 60000)
       return;
    g_bars_t = t0;
@@ -657,6 +679,8 @@ void WriteBars(string &syms[], int n, int off)
       return;
    for(int k = 0; k < n; k++)
      {
+      if(!BarsReady(syms[k]))
+         continue;
       MqlRates r[];
       int got = CopyRates(syms[k], PERIOD_M1, 0, 7200, r);
       if(got <= 0)
@@ -670,6 +694,12 @@ void WriteBars(string &syms[], int n, int off)
    FileClose(f);
    if(!FileMove(tmp, FILE_COMMON, DIR + name, FILE_COMMON | FILE_REWRITE))
       FileDelete(tmp, FILE_COMMON);
+   uint took = GetTickCount() - now;
+   if(took > 1500)
+     {
+      g_bars_off = GetTickCount();
+      Print("FVG-Bridge: Kerzen fuer die App dauerten ", took, " ms – 10 Minuten Pause, damit Auftraege nicht warten");
+     }
   }
 
 void WriteStatus()
@@ -743,7 +773,12 @@ void WriteStatus()
    int boff = BarOffset();
    for(int k = 0; k < nsym; k++)
       s += BarLine(wanted[k], 1, boff) + BarLine(wanted[k], 0, boff);
-   WriteBars(wanted, nsym, boff);
+   // Symbole fuer die Kerzen merken: geschrieben werden sie erst nach den Auftraegen (siehe Work)
+   ArrayResize(g_bsyms, nsym);
+   for(int k = 0; k < nsym; k++)
+      g_bsyms[k] = wanted[k];
+   g_bn = nsym;
+   g_boff = boff;
    // abgeschlossene Deals der letzten 3 Tage
    datetime now = TimeCurrent();
    if(HistorySelect(now - 3 * 86400, now + 86400))

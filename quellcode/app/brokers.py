@@ -1755,8 +1755,20 @@ class Mt5Broker:
         fill = None
         sent_at = time.time()
         before = {lg: {p["ticket"] for p in (accs.get(lg) or {}).get("positions") or []} for lg in plan}
-        for r in self.link.send(jobs):
+        late_wait = 10.0
+        for r in self.link.send(jobs, wait=15.0):
             lg = r["login"]
+            if not r.get("ok") and r.get("unclear"):
+                # MT5 hat den Auftrag abgeholt, aber zu spät geantwortet: steht die Position schon in MT5? Dann übernehmen,
+                # damit sie nicht unbeobachtet offen bleibt
+                pos = self._find_new_position(lg, plan[lg]["symbol"], MT5_BOT_MAGIC, before.get(lg, set()), side, wait=late_wait)
+                late_wait = 3.0   # die anderen Konten haben inzwischen auch gemeldet
+                if pos:
+                    r.update(ok=True, unclear=False, ticket=str(pos["ticket"]), price=str(pos["price"]), volume=str(pos["volume"]))
+                    warnings.append(f"MT5-Konto {lg}: MT5 hat spät geantwortet – Position in MT5 gefunden und übernommen")
+                else:
+                    r["error"] = ("MT5 hat den Auftrag abgeholt, aber nicht geantwortet, und in MT5 ist (noch) keine neue Position zu sehen. "
+                                  "Bitte in MT5 prüfen!")
             if r.get("ok") and r.get("ticket") in (None, "", "0"):
                 # MT5 hat ausgeführt, die Bridge kennt das Ticket aber nicht: die Position in den MT5-Daten suchen
                 pos = self._find_new_position(lg, plan[lg]["symbol"], MT5_BOT_MAGIC, before.get(lg, set()), side)
