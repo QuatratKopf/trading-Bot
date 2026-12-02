@@ -1764,7 +1764,7 @@ function chartPage() {
   </section>`;
   cvLayersPanel();
   cvBind();
-  if (!CV.data || CV.err) cvLoad(true); else { cvResize(); cvDraw(); }
+  if (!CV.data || CV.err || Date.now() - (CV.at || 0) > 15000) { if (CV.data) { cvResize(); cvDraw(); } cvLoad(!CV.data); } else { cvResize(); cvDraw(); }
 }
 
 function cvLayersPanel() {
@@ -1777,11 +1777,14 @@ function cvLayersPanel() {
 }
 
 async function cvLoad(reset) {
-  if (CV.busy) return;
-  CV.busy = true;
+  if (CV.busy && Date.now() - (CV.busyAt || 0) < 30000) return;   // hängt eine Anfrage, nach 30 s neu versuchen
+  CV.busy = true; CV.busyAt = Date.now();
   const keepRight = CV.v && CV.data && CV.v.i1 >= CV.data.candles.length - 0.5;
   try {
-    const d = await api(`/api/chartview/${CV.fam}/${CV.day}/${CV.tf}?src=${cvSrc()}`);
+    const follow = CV.day === "last" || (CV.data && CV.data.day === CV.day && CV.data.day === CV.data.last && !CV.focus);
+    const d = await api(`/api/chartview/${CV.fam}/${follow ? "last" : CV.day}/${CV.tf}?src=${cvSrc()}`);
+    if (follow) CV.day = "last";
+    CV.at = Date.now();
     if (d.error) throw new Error(d.error);
     d.real = d.candles.length;
     d.candles = d.candles.concat(d.forming || []);   // laufende Kerze(n) aus dem Live-Kurs hinten anhängen
@@ -1811,9 +1814,14 @@ async function cvLoad(reset) {
   cvResize(); cvDraw(); if (CV.sel) cvInspector();
   clearTimeout(CV.timer);
   const inTrade = d && (S.positions || []).some(p => p.root && (p.root === d.fam || p.root === "M" + d.fam));
-  if (d && d.live) CV.timer = setTimeout(() => { if (TAB === "chart" && !document.hidden) cvLoad(false); },
-    ["localhost", "127.0.0.1"].includes(location.hostname) ? (inTrade ? 8000 : 20000) : 60000);
+  const followLast = d && d.day === d.last;
+  if (d && (d.live || followLast)) {
+    const tick = () => { if (TAB !== "chart") return; if (document.hidden) { CV.timer = setTimeout(tick, 5000); return; } cvLoad(false); };
+    CV.timer = setTimeout(tick, ["localhost", "127.0.0.1"].includes(location.hostname) ? (inTrade ? 8000 : 20000) : 60000);
+  }
 }
+
+document.addEventListener("visibilitychange", () => { if (!document.hidden && TAB === "chart" && CV.data && Date.now() - (CV.at || 0) > 15000) cvLoad(false); });
 
 function cvResetView() {
   const n = CV.data ? CV.data.candles.length : 0;

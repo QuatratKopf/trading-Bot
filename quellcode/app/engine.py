@@ -4944,9 +4944,14 @@ class Engine:
         spec = ((self.mt5_link.accounts().get(login) or {}).get("symbols") or {}).get(sym) or {}
         live_px = {"price": spec["bid"], "ts": (self.mt5_link.accounts().get(login) or {}).get("seen", time.time()) * 1000} \
             if spec.get("bid") and d == last else None
+        note = None
+        newest = m1_all[-1][0] / 1000
+        if d == last and time.time() - newest > 900 and market_open(ny_time()):
+            note = (f"MT5 ({self.mt5_broker_name(login)}) liefert seit {de_time(newest).strftime('%d.%m. %H:%M')} Uhr keine neuen Kerzen "
+                    "– läuft MT5 und ist das Konto verbunden?")
         return {"fams": fams, "fam": fam, "day": str(d), "first": str(first), "last": str(last), "tf": tf // 60000,
                 "candles": candles, "forming": forming if d == last else [], "live_px": live_px, "layers": L, "counts": counts,
-                "note": None, "tick": tick, "from": a * 1000, "to": b * 1000, "live": d == last,
+                "note": note, "tick": tick, "from": a * 1000, "to": b * 1000, "live": d == last,
                 "src": "mt5", "src_name": f"{self.mt5_broker_name(login)} · {sym}"}
 
     def _chart_sessions(self, a, b):

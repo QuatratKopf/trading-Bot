@@ -1,6 +1,6 @@
 {
-  "version": "3.34.0",
-  "file": "releases/FVG-Trader-3.34.0.cmd",
-  "sha256": "deb7f068d8434a695fa387c6ac661c4e83e237b6f7f2fa945ad4ed654bf5b73a",
-  "notes": "Chart: Kerzen wahlweise live aus MT5 (FVG-Bridge 2.10, 1-Minuten-Kerzen der letzten 5 Tage); Trades und Signale auf MT5-Kurse umgerechnet"
+  "version": "3.34.1",
+  "file": "releases/FVG-Trader-3.34.1.cmd",
+  "sha256": "933a72d1010298eb5cbcde4bf0c51714201247b26e2a6a1c031f0366cbfb6e4f",
+  "notes": "Chart: aktualisiert sich zuverlässig (auch nach Minimieren und Tab-Wechsel) und springt um Mitternacht auf den neuen Handelstag; Hinweis, wenn MT5 keine neuen Kerzen liefert"
 }
