@@ -1,6 +1,6 @@
 {
-  "version": "3.36.0",
-  "file": "releases/FVG-Trader-3.36.0.cmd",
-  "sha256": "94a7452875b0fd354597168e4888c932cdc09baac15d940b71ad2255dd2d8548",
-  "notes": "MT5: neue Server werden überall auf dem Rechner gesucht (auch in anderen Konten-Kopien), Schreibweise automatisch berichtigt; ganz neuer Server: einmal in MT5 suchen, Rest automatisch"
+  "version": "3.36.1",
+  "file": "releases/FVG-Trader-3.36.1.cmd",
+  "sha256": "ec384b8c06019db45c8b37386774554f8a5ce03b1d72ea561504e8793d1911ed",
+  "notes": "Chart: Sprung aus den Bot-Entscheidungen klappt auch, während der Chart noch lädt; ältere Tage als 5 Tage automatisch mit TradingView-Kerzen"
 }

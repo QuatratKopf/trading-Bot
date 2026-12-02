@@ -1778,12 +1778,16 @@ function cvLayersPanel() {
 }
 
 async function cvLoad(reset) {
-  if (CV.busy && Date.now() - (CV.busyAt || 0) < 30000) return;   // hängt eine Anfrage, nach 30 s neu versuchen
-  CV.busy = true; CV.busyAt = Date.now();
+  // läuft noch eine Anfrage: danach sofort mit dem neuen Wunsch (z. B. Klick auf eine Entscheidung) neu laden
+  if (CV.busy && Date.now() - (CV.busyAt || 0) < 30000) { CV.again = true; return; }
+  CV.busy = true; CV.busyAt = Date.now(); CV.again = false;
   const keepRight = CV.v && CV.data && CV.v.i1 >= CV.data.candles.length - 0.5;
+  const want = () => [CV.fam, CV.day, CV.tf, cvSrc(), CV.focus || ""].join("|");
+  const asked = want();
   try {
     const follow = CV.day === "last" || (CV.data && CV.data.day === CV.day && CV.data.day === CV.data.last && !CV.focus);
     const d = await api(`/api/chartview/${CV.fam}/${follow ? "last" : CV.day}/${CV.tf}?src=${cvSrc()}`);
+    if (want() !== asked) { CV.busy = false; return cvLoad(true); }   // inzwischen etwas anderes gewählt: alte Antwort verwerfen
     if (follow) CV.day = "last";
     CV.at = Date.now();
     if (d.error) throw new Error(d.error);
@@ -1797,6 +1801,7 @@ async function cvLoad(reset) {
     else if (keepRight) { const w = CV.v.i1 - CV.v.i0; CV.v.i1 = d.candles.length + 2; CV.v.i0 = CV.v.i1 - w; }
   } catch (e) { CV.err = e.message; }
   CV.busy = false;
+  if (CV.again) { CV.again = false; return cvLoad(true); }
   if (TAB !== "chart" || !$("#cvC")) return;
   const d = CV.data;
   if (d) {

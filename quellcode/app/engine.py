@@ -4821,7 +4821,14 @@ class Engine:
             if not got:
                 return {"fams": fams, "fam": fam, "candles": [], "src": "mt5", "layers": {}, "counts": {},
                         "error": "Keine MT5-Kerzen: Die FVG-Bridge ab Version 2.10 muss in MT5 laufen (Einstellungen → MetaTrader → „Alle MT5 neu starten“)."}
-            return self._chart_view_mt5(fam, fams, day, tf_min, *got)
+            res = self._chart_view_mt5(fam, fams, day, tf_min, *got)
+            if res is not None:
+                return res
+            # Tag älter als die MT5-Kerzen: mit den gespeicherten TradingView-Kerzen zeigen
+            out = self.chart_view(fam, day, tf_min, "tv")
+            if out.get("candles"):
+                out["note"] = "Für diesen Tag hat MT5 keine Kerzen mehr (MT5 liefert die letzten 5 Tage) – angezeigt werden die TradingView-Kerzen."
+            return out
         fam = fam if fam in fams else (fams[0] if fams else None)
         if not fam:
             return {"fams": [], "fam": None, "candles": []}
@@ -4893,7 +4900,9 @@ class Engine:
         """Chart mit den echten 1-Minuten-Kerzen aus MT5; Trades und Signale auf die MT5-Kurse umgerechnet."""
         first, last = trading_day(m1_all[0][0] / 1000), trading_day()
         d = dt.date.fromisoformat(day) if day else last
-        d = min(max(d, first), last)
+        if d < first:
+            return None
+        d = min(d, last)
         if d.weekday() >= 5:
             d -= dt.timedelta(days=d.weekday() - 4)
         span = {30: 3, 60: 5, 240: 20}.get(int(tf_min), 1)
