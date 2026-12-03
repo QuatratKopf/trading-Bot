@@ -4812,13 +4812,20 @@ class Engine:
         accs = self.mt5_link.accounts()
         bots = [lg for lg, c in ((self.cfg.get("mt5") or {}).get("accounts") or {}).items() if c.get("bot")]
         order = self._view() + bots + [lg for lg, a in accs.items() if a.get("online")]
+        stale_ok = not market_open(ny_time())   # Markt zu: alte Kerzen sind normal
+        fallback = None
         for lg in dict.fromkeys(order):
             if lg not in accs:
                 continue
             sym = self.mt5_link.sym_for(lg, fam)
             rows = self.mt5_link.candles(lg, sym)
-            if rows:
+            if not rows:
+                continue
+            newest = (getattr(self.mt5_link, "_bars_newest", {}) or {}).get((str(lg), sym), 0)
+            if stale_ok or time.time() - newest < 1200:
                 return lg, sym, rows
+            fallback = fallback or (lg, sym, rows)   # Kerzen-Datei veraltet: lieber ein anderes Konto nehmen
+        self._mt5_bars_stale = bool(fallback)
         return None
 
     def chart_view(self, fam=None, day=None, tf_min=5, src="tv"):
@@ -4826,10 +4833,17 @@ class Engine:
         if src == "mt5":
             fams = sorted(set(fams) | {"NQ", "ES"})
             fam = fam if fam in fams else "NQ"
+            self._mt5_bars_stale = False
             got = self._chart_mt5_src(fam)
             if not got:
-                return {"fams": fams, "fam": fam, "candles": [], "src": "mt5", "layers": {}, "counts": {},
-                        "error": "Keine MT5-Kerzen: Die FVG-Bridge ab Version 2.10 muss in MT5 laufen (Einstellungen → MetaTrader → „Alle MT5 neu starten“)."}
+                why = ("MT5 liefert gerade keine aktuellen Kerzen (FVG-Bridge ab 2.13 nötig: Einstellungen → MetaTrader → „Alle MT5 neu starten“)"
+                       if self._mt5_bars_stale else
+                       "Keine MT5-Kerzen: Die FVG-Bridge ab Version 2.10 muss in MT5 laufen (Einstellungen → MetaTrader → „Alle MT5 neu starten“)")
+                out = self.chart_view(fam, day, tf_min, "tv")
+                if out.get("candles"):   # statt leerem Chart: TradingView-Kerzen mit Hinweis
+                    out["note"] = why + " – angezeigt werden die TradingView-Kerzen."
+                    return out
+                return {"fams": fams, "fam": fam, "candles": [], "src": "mt5", "layers": {}, "counts": {}, "error": why + "."}
             res = self._chart_view_mt5(fam, fams, day, tf_min, *got)
             if res is not None:
                 return res

@@ -1,6 +1,6 @@
 {
-  "version": "3.37.3",
-  "file": "releases/FVG-Trader-3.37.3.cmd",
-  "sha256": "7a7f188da3df1d34607c5942e5b1d9def0967c23d5c4f456eca933bc057fe175",
-  "notes": "Update: bricht die Verbindung beim Neustart ab, wartet die App auf die neue Version statt „fehlgeschlagen“ zu melden; kein doppeltes Installieren"
+  "version": "3.37.4",
+  "file": "releases/FVG-Trader-3.37.4.cmd",
+  "sha256": "b62d57e8bfe61d6176259640c7ec2de7b4f72c41756650a91f5c8487d82b2499",
+  "notes": "Chart: MT5-Kerzen wieder vollständig (FVG-Bridge 2.13 – fremde Symbole in der Liste blockieren nicht mehr); veraltete MT5-Kerzen → anderes Konto bzw. TradingView-Kerzen mit Hinweis"
 }

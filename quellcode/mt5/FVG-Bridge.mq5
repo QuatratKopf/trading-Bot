@@ -24,7 +24,7 @@ input long InpMagic    = 260626;  // Magic-Nummer fuer Bot-Orders
 input int  InpSlippage = 30;      // Erlaubte Abweichung beim Einstieg (Punkte)
 input int  InpHistDays = 120;     // Tage Handelshistorie fuer die App (Challenge und Auszahlung)
 
-#define BRIDGE_VERSION "2.12"
+#define BRIDGE_VERSION "2.13"
 
 CTrade   trade;
 string   DIR = "FVG\\";
@@ -644,8 +644,10 @@ string SymLine(string sym)
 // Kerzen nur lesen, wenn MT5 sie fertig hat – sonst wuerde CopyRates im EA auf den Download warten und Auftraege aufhalten
 bool BarsReady(string sym)
   {
-   if(!SymbolInfoInteger(sym, SYMBOL_SELECT))
-      return(false);
+   if(sym == _Symbol)
+      return(true);   // Chart-Symbol: Kerzen sind immer geladen
+   if(!SymbolInfoInteger(sym, SYMBOL_EXIST) || !SymbolInfoInteger(sym, SYMBOL_SELECT))
+      return(false);   // gibt es bei diesem Broker nicht (die Symbol-Liste gilt fuer alle Konten)
    return(SeriesInfoInteger(sym, PERIOD_M1, SERIES_SYNCHRONIZED) != 0);
   }
 
@@ -677,9 +679,17 @@ void WriteBars(string &syms[], int n, int off)
    uint now = GetTickCount();
    if(g_bars_off != 0 && now - g_bars_off < 600000)
       return;
-   if(!BarsReady(syms[0]))
+   // Zeitpunkt der neuesten Kerze: vom Chart-Symbol, sonst vom ersten bereiten Symbol
+   string ref = "";
+   for(int k = 0; k < n && ref == ""; k++)
+      if(syms[k] == _Symbol)
+         ref = _Symbol;
+   for(int k = 0; k < n && ref == ""; k++)
+      if(BarsReady(syms[k]))
+         ref = syms[k];
+   if(ref == "")
       return;
-   datetime t0 = (datetime)SeriesInfoInteger(syms[0], PERIOD_M1, SERIES_LASTBAR_DATE);
+   datetime t0 = (datetime)SeriesInfoInteger(ref, PERIOD_M1, SERIES_LASTBAR_DATE);
    if(t0 == g_bars_t && g_bars_ms != 0 && now - g_bars_ms < 60000)
       return;
    g_bars_t = t0;

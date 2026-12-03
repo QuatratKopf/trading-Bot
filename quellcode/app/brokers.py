@@ -794,6 +794,8 @@ class Mt5Link:
             hit = (mt, data)
             self._cache[key] = hit
         rows = list(hit[1].get(symbol) or [])
+        self._bars_newest = getattr(self, "_bars_newest", {})
+        self._bars_newest[(login, symbol)] = rows[-1][0] / 1000 if rows else 0   # neueste Kerze in der Datei (ohne Live-Kerze)
         live = (st.get("bar1") or {}).get(symbol) or []
         if rows and live:
             idx = {r[0]: i for i, r in enumerate(rows[-5:], len(rows) - min(5, len(rows)))}
