@@ -1,6 +1,6 @@
 {
-  "version": "3.37.0",
-  "file": "releases/FVG-Trader-3.37.0.cmd",
-  "sha256": "3a3887a438f0dacf81af62722f9f1a017bdac1b5f7e7b0301732d05067f9c4da",
-  "notes": "Chart wie TradingView: Trades als kleine Pfeile mit Ergebnis, Klick zeigt nur diesen Trade als Positions-Box (Ziel/Stop/Ergebnis beschriftet), Klick daneben hebt auf; flüssigeres Ziehen und Zoomen"
+  "version": "3.37.1",
+  "file": "releases/FVG-Trader-3.37.1.cmd",
+  "sha256": "bcaf116585a60ca9c51404f45640f374f40a7727ceda716904f3388a98406790",
+  "notes": "„Heute“ in Discord und Cockpit sofort mit dem gerade geschlossenen Trade (aus den MT5-Deals statt der 30-Sekunden-Tagessumme)"
 }

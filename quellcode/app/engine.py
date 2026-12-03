@@ -11,7 +11,7 @@ import threading
 import time
 import uuid
 
-from brokers import BROKERS, MT5_PEAKS, BrokerError, Mt5Copier, Mt5Link, Mt5Terminals, mt5_cons_cap, mt5_day_pnl, mt5_eff_conf, mt5_peak, mt5_rule_limits, mt5_rule_room
+from brokers import BROKERS, MT5_PEAKS, BrokerError, Mt5Copier, Mt5Link, Mt5Terminals, mt5_closed_today, mt5_cons_cap, mt5_day_pnl, mt5_eff_conf, mt5_peak, mt5_rule_limits, mt5_rule_room
 from db import DB
 from discovery import CF_BIT, CF_FACTORS, CF_KEYS, DC_DETECTORS, DC_ORIGIN, DC_OWN, DC_SESSIONS, DC_TPS, cf_compute, cf_keys, cf_mask, cf_reqs  # noqa: E501
 from discovery import BS_PARTS, bias_compute, bs_sess
@@ -1763,8 +1763,7 @@ class Engine:
             if not a:
                 continue
             found = True
-            today = str(a.get("today") or "").replace(".", "-")
-            closed += sum(float(d.get("pnl") or 0) for d in a.get("days") or [] if today and d.get("day") == today)
+            closed += mt5_closed_today(a)
             if a.get("balance") is not None and a.get("equity") is not None:
                 opn += a["equity"] - a["balance"]
         return (round(closed, 2), round(opn, 2)) if found else None

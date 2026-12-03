@@ -724,10 +724,26 @@ MT5_ONLINE_SEC = 12
 MT5_CONS_SAFETY = 0.8        # Konsistenz: Bot hört schon bei 80 % des erlaubten Tagesgewinns auf (Puffer)
 
 
+def mt5_closed_today(a):
+    """Heute geschlossenes Ergebnis eines MT5-Kontos (Tag des Broker-Servers). Die Tagessumme der Bridge wird nur alle
+    30 Sekunden neu berechnet; die einzelnen Deals kommen sofort. Deshalb zählen die Deals, sobald sie mindestens so
+    viele Trades enthalten wie die Tagessumme (die Deal-Liste ist auf 300 begrenzt)."""
+    import datetime as _dt
+    today = str(a.get("today") or "").replace(".", "-")
+    if not today:
+        return 0.0
+    ds = [d for d in a.get("days") or [] if d.get("day") == today]
+    ds_pnl, ds_n = sum(float(d.get("pnl") or 0) for d in ds), sum(int(d.get("n") or 0) for d in ds)
+    dl = [d for d in a.get("deals") or []
+          if d.get("time") and _dt.datetime.fromtimestamp(int(d["time"]), _dt.timezone.utc).date().isoformat() == today]
+    if dl and len(dl) >= ds_n:
+        return round(sum(float(d.get("pnl") or 0) for d in dl), 2)
+    return round(ds_pnl, 2)
+
+
 def mt5_day_pnl(a):
     """Heutiges Ergebnis eines MT5-Kontos (Tag des Broker-Servers): geschlossene Trades + offene Positionen."""
-    today = str(a.get("today") or "").replace(".", "-")
-    real = sum(float(d.get("pnl") or 0) for d in a.get("days") or [] if today and d.get("day") == today)
+    real = mt5_closed_today(a)
     bal, eq = a.get("balance"), a.get("equity")
     return round(real + ((eq - bal) if bal is not None and eq is not None else 0.0), 2)
 
@@ -5129,8 +5145,7 @@ class Engine:
             if not a:
                 continue
             found = True
-            today = str(a.get("today") or "").replace(".", "-")
-            closed += sum(float(d.get("pnl") or 0) for d in a.get("days") or [] if today and d.get("day") == today)
+            closed += mt5_closed_today(a)
             if a.get("balance") is not None and a.get("equity") is not None:
                 opn += a["equity"] - a["balance"]
         return (round(closed, 2), round(opn, 2)) if found else None
@@ -10328,7 +10343,7 @@ def service_state():
     if time.time() - _svc_cache["t"] > 60:
         _svc_cache.update(t=time.time(), v=service_installed())
     return {"installed": _svc_cache["v"], "running": SERVICE}
-APP_VERSION = "3.37.0"   # wird beim Bauen der Ein-Datei-Version gesetzt
+APP_VERSION = "3.37.1"   # wird beim Bauen der Ein-Datei-Version gesetzt
 
 LOG_FILE = os.path.join(DATA, "app.log")
 
