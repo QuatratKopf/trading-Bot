@@ -866,7 +866,13 @@ def mt5_rule_room(c, a):
         return 0.0, "Firmen-Regeln: Gewinnziel erreicht (" + f"{bal:,.0f}".replace(",", ".") + " $), keine neuen Trades mehr"
     open_r = mt5_open_risk(a)
     if open_r is None:
-        return 0.0, "Firmen-Regeln: offene Position ohne Stop-Loss, deshalb kein neuer Trade"
+        bad = next((p for p in a.get("positions") or [] if p["sl"] <= 0), None)
+        if bad:
+            who = "von Hand eröffnet" if bad.get("magic") != MT5_BOT_MAGIC else "vom Bot"
+            return 0.0, (f"Firmen-Regeln: offene Position ohne Stop-Loss ({'Kauf' if bad['side'] == 'long' else 'Verkauf'} "
+                         f"{bad['volume']:g} Lots {bad['symbol']}, {who}) – das mögliche Risiko ist unbekannt, deshalb kein neuer Trade. "
+                         "In MT5 einen Stop-Loss setzen oder die Position schließen, dann handelt der Bot hier wieder")
+        return 0.0, "Firmen-Regeln: Kurs einer offenen Position unbekannt, deshalb kein neuer Trade"
     rooms = []
     if L["trade"] > 0:
         rooms.append((L["trade"], "Verlust pro Trade"))
@@ -10343,7 +10349,7 @@ def service_state():
     if time.time() - _svc_cache["t"] > 60:
         _svc_cache.update(t=time.time(), v=service_installed())
     return {"installed": _svc_cache["v"], "running": SERVICE}
-APP_VERSION = "3.37.1"   # wird beim Bauen der Ein-Datei-Version gesetzt
+APP_VERSION = "3.37.2"   # wird beim Bauen der Ein-Datei-Version gesetzt
 
 LOG_FILE = os.path.join(DATA, "app.log")
 

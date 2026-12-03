@@ -1,6 +1,6 @@
 {
-  "version": "3.37.1",
-  "file": "releases/FVG-Trader-3.37.1.cmd",
-  "sha256": "bcaf116585a60ca9c51404f45640f374f40a7727ceda716904f3388a98406790",
-  "notes": "„Heute“ in Discord und Cockpit sofort mit dem gerade geschlossenen Trade (aus den MT5-Deals statt der 30-Sekunden-Tagessumme)"
+  "version": "3.37.2",
+  "file": "releases/FVG-Trader-3.37.2.cmd",
+  "sha256": "06c93faafcb2babf58b9f44c7122faf186801aed840c8d0f19a50af796bacc36",
+  "notes": "Tages-Stopp „Position ohne Stop-Loss“ nennt jetzt die Position (Richtung, Lots, Symbol, von Hand oder Bot) und was zu tun ist"
 }
