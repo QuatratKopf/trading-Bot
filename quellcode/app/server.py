@@ -660,7 +660,7 @@ def install_update(data, sha=None):
                          "Liegt sie in einem geschützten Ordner? Verschieb FVG-Trader.cmd z. B. nach Dokumente und versuch es erneut.")
     engine.db.log(f"Update installiert: Version {APP_VERSION} → {new_version}. App startet neu.")
     print(f"Update {APP_VERSION} -> {new_version}: Datei ersetzt, Neustart folgt", flush=True)
-    threading.Timer(0.8, restart).start()
+    threading.Timer(1.5, restart).start()   # erst die Antwort an die Oberfläche schicken, dann neu starten
     return new_version
 
 
@@ -748,6 +748,9 @@ def update_apply(h):
         check_update()
     if not UPDATE.get("available"):
         raise ValueError(UPDATE.get("error") or "Du hast bereits die neueste Version.")
+    if UPDATE.get("busy"):   # das automatische Update läuft gerade: nicht doppelt installieren
+        h._send(200, {"ok": True, "version": UPDATE.get("version"), "busy": True})
+        return
     UPDATE["busy"] = True
     try:
         v = _download_install()

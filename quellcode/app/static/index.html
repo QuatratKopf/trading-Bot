@@ -1242,13 +1242,19 @@ async function runUpdate(doIt) {
       <p class="hint" id="updMsg" style="margin:0">Die neue Version wird heruntergeladen und geprüft.</p>
       <div id="updAct"></div></div></div>`);
   const msg = (t, m, act) => { $("#updT").textContent = t; $("#updMsg").innerHTML = m; $("#updAct").innerHTML = act || ""; };
-  let res;
+  let res, lost = false;
   try { res = await doIt(); } catch (e) {
-    msg("Update fehlgeschlagen", esc(e.message), '<button class="btn" id="updClose">Schließen</button>');
-    $("#updClose").onclick = () => $("#updOv").remove(); return;
+    // Verbindung mitten im Update weg (z. B. App startet gerade neu, weil das Update schon eingespielt ist):
+    // nicht gleich „fehlgeschlagen“ melden, sondern abwarten, ob die neue Version hochkommt
+    lost = e instanceof TypeError || /fetch|network|load failed/i.test(e.message || "");
+    if (!lost) {
+      msg("Update fehlgeschlagen", esc(e.message), '<button class="btn" id="updClose">Schließen</button>');
+      $("#updClose").onclick = () => $("#updOv").remove(); return;
+    }
   }
   const target = res && res.version;
-  msg("Neustart …", `Version <b>${esc(target || "neu")}</b> ist installiert. FVG Trader startet neu, das dauert ein paar Sekunden.`);
+  msg("Neustart …", lost ? "Die Verbindung war kurz weg – FVG Trader startet vermutlich gerade mit der neuen Version neu. Einen Moment …"
+    : `Version <b>${esc(target || "neu")}</b> ist installiert. FVG Trader startet neu, das dauert ein paar Sekunden.`);
   const t0 = Date.now();
   let kills = 0;
   const poll = async () => {
@@ -1259,7 +1265,14 @@ async function runUpdate(doIt) {
       if (r.ok) {
         const j = await r.json();
         if (j.version !== before) { location.reload(); return; }
-        if (secs > 12 && kills < 5) {   // eine alte Instanz antwortet noch: beenden, die neue übernimmt
+        if (lost && secs > 20) {   // App läuft, aber noch die alte Version: das Update kam wirklich nicht durch
+          msg("Update nicht abgeschlossen", "Die Verbindung brach ab, bevor die neue Version installiert war. Bitte noch einmal versuchen.",
+            '<button class="btn primary" id="updAgain">Erneut versuchen</button> <button class="btn" id="updClose">Schließen</button>');
+          $("#updClose").onclick = () => $("#updOv").remove();
+          $("#updAgain").onclick = () => { $("#updOv").remove(); runUpdate(doIt); };
+          return;
+        }
+        if (!lost && secs > 12 && kills < 5) {   // eine alte Instanz antwortet noch: beenden, die neue übernimmt
           kills++;
           msg("Räume auf …", "Eine ältere FVG-Trader-Instanz läuft noch im Hintergrund und wird beendet.");
           try { await fetch("/api/shutdown", {method: "POST", headers: {"X-Requested-With": "fvg", "Content-Type": "application/json"}, body: "{}"}); } catch (e) {}

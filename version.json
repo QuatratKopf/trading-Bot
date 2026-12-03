@@ -1,6 +1,6 @@
 {
-  "version": "3.37.2",
-  "file": "releases/FVG-Trader-3.37.2.cmd",
-  "sha256": "06c93faafcb2babf58b9f44c7122faf186801aed840c8d0f19a50af796bacc36",
-  "notes": "Tages-Stopp „Position ohne Stop-Loss“ nennt jetzt die Position (Richtung, Lots, Symbol, von Hand oder Bot) und was zu tun ist"
+  "version": "3.37.3",
+  "file": "releases/FVG-Trader-3.37.3.cmd",
+  "sha256": "7a7f188da3df1d34607c5942e5b1d9def0967c23d5c4f456eca933bc057fe175",
+  "notes": "Update: bricht die Verbindung beim Neustart ab, wartet die App auf die neue Version statt „fehlgeschlagen“ zu melden; kein doppeltes Installieren"
 }
