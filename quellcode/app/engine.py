@@ -151,6 +151,7 @@ DEFAULT_CONFIG = {
     "public_url": "",          # feste eigene Adresse (optional), sonst automatische Verbindung
     "hook_confirmed": "",
     "auto_update": False,      # neue Versionen selbst installieren (nur ohne offenen Trade)
+    "manual_trade": False,     # „Trade von Hand“ im Cockpit (Einstellungen → standardmäßig aus)
     "update_url": DEFAULT_UPDATE_URL,   # Adresse der version.json für Updates      # zuletzt in TradingView eingetragene Webhook-Adresse
     "webhook_token": "",
     "follow_tv_exits": True,
@@ -858,6 +859,7 @@ class Engine:
             raise ValueError("Unbekannter Broker")
         c["view_accounts"] = [str(x) for x in (c.get("view_accounts") or []) if str(x).isdigit()][:20]
         c["local_no_pw"] = bool(c.get("local_no_pw", True))
+        c["manual_trade"] = bool(c.get("manual_trade"))
         bk = c.setdefault("backup", {})
         bk["enabled"] = bool(bk.get("enabled", True))
         bk["extra_dir"] = str(bk.get("extra_dir") or "").strip().strip('"')
@@ -2314,6 +2316,8 @@ class Engine:
         """Trade von Hand aus der App: Einstieg zum aktuellen Kurs, Stop im gewählten Abstand, Ziel = Stop × R,
         Größe nach den Risiko-Einstellungen. Ohne Bias, Bestätigungen und Session-Zeiten (du entscheidest selbst);
         Notaus, News-Pause, max. offene Positionen und Tageslimits gelten weiter. confirm=False = nur Vorschau."""
+        if not self.cfg.get("manual_trade"):
+            raise ValueError("„Trade von Hand“ ist aus. Einschalten unter Einstellungen → „Trade von Hand“ im Cockpit zeigen.")
         with self.lock:
             fam = str(b.get("fam") or "NQ").upper()
             if fam not in ("NQ", "ES"):

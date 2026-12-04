@@ -3256,7 +3256,9 @@ function cockpit(full) {
   timers();
 
   posPanel();
-  if (!$("#mtTrade").dataset.r) manualBox();
+  const mtBox = $("#mtTrade");
+  if (!(S.config || {}).manual_trade) { mtBox.hidden = true; mtBox.dataset.r = ""; }
+  else { mtBox.hidden = false; if (!mtBox.dataset.r) manualBox(); }
 
   const tlKey = JSON.stringify([S.timeline, S.signals.length && S.signals[0].id]);
   if (tlKey !== cockpit._tlKey || full) { cockpit._tlKey = tlKey; const op = $("#sigBox .tl-old") && $("#sigBox .tl-old").open; $("#sigBox").innerHTML = timelinePanel(); if (op && $("#sigBox .tl-old")) $("#sigBox .tl-old").open = true; }
@@ -4515,6 +4517,7 @@ function settings() {
     ${field("ee", "Smart-Ausstieg: Trades vorzeitig schließen", c.early_exit !== false, {check: true, help: "Aus = jeder Trade läuft bis Stop, Ziel oder Sessionende. Der Bot lernt im Hintergrund trotzdem weiter."})}
     ${field("sf", "Stop nachziehen (Break-even / Trailing)", c.stop_follow !== false, {check: true, help: "Aus = der Stop bleibt dort, wo er beim Einstieg gesetzt wurde"})}
     ${field("fx", "Exit-Signalen aus TradingView folgen", c.follow_tv_exits, {check: true})}
+    ${field("mtOn", "„Trade von Hand“ im Cockpit zeigen", !!c.manual_trade, {check: true, help: "Long/Short-Knöpfe im Cockpit, mit denen du selbst einen Trade auf allen Bot-Konten öffnest. Standard: aus."})}
     <span class="lbl">News-Pause</span>
     ${field("nwE", "Rund um wichtige News nicht handeln", (c.news || {}).enabled, {check: true, help: "Nutzt den Wirtschaftskalender (Cockpit → Wirtschafts-News). Gilt zusätzlich zum News-Filter im TradingView-Script."})}
     ${field("nwB", "Minuten vorher sperren", (c.news || {}).before_min, {attrs: {min: 0, max: 240, step: 1}})}
@@ -4671,7 +4674,7 @@ function settings() {
       safe_stop: {NQ: {default: num("nqd"), min: num("nqmin"), max: num("nqmax")}, ES: {default: num("esd"), min: num("esmin"), max: num("esmax")}, default_rr: num("rr")},
       risk: {max_daily_loss: num("mdl"), daily_profit_stop: num("dps") ?? 0, daily_stop_close: v("dsc"), max_trades_day: parseInt(v("mtd")), max_open: parseInt(v("mo")), enforce_session: v("es"), all_day: v("ad"), flat_at_session_end: v("fe"),
         sessions: Object.fromEntries([...document.querySelectorAll("[data-sess]")].map(x => [x.dataset.sess, x.checked]))},
-      auto_update: v("au"),
+      auto_update: v("au"), manual_trade: v("mtOn"),
       news: {enabled: v("nwE"), before_min: parseInt(v("nwB")), after_min: parseInt(v("nwA")), impact: v("nwI"), usd_only: v("nwU"), close_before: v("nwC")},
       suggestion_timeout_sec: parseInt(v("to")), follow_tv_exits: v("fx"), early_exit: v("ee"), stop_follow: v("sf"),
       bias: {mode: v("bsM")},

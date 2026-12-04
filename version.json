@@ -1,6 +1,6 @@
 {
-  "version": "3.37.5",
-  "file": "releases/FVG-Trader-3.37.5.cmd",
-  "sha256": "14808ed46148a5b9b848d13b816ac01c106338ae75d91b52eb399f302c0acc70",
-  "notes": "Sicherheit: Test-Signale (Knopf in der App oder \"test\": true im Alert) gehen bei MT5 nie mehr in den Markt – nur prüfen und anzeigen"
+  "version": "3.37.6",
+  "file": "releases/FVG-Trader-3.37.6.cmd",
+  "sha256": "5733c1fd15c4503a64f64cb7542931946c634f5c7bfa9d618eae6c715384731a",
+  "notes": "„Trade von Hand“ im Cockpit standardmäßig aus, einschaltbar in den Einstellungen"
 }
