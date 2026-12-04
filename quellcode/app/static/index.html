@@ -3303,7 +3303,7 @@ function setupPanel() {
   if (b("cpHook")) b("cpHook").onclick = () => copyText(S.hook_url, "Adresse");
   if (b("cpMsg")) b("cpMsg").onclick = () => copyText("{{strategy.order.alert_message}}", "Nachricht");
   if (b("hookOk")) b("hookOk").onclick = () => act(() => api("/api/hook-confirm", {}), "Super, Alert ist verbunden");
-  if (b("tryIt")) b("tryIt").onclick = () => act(() => api("/api/test-signal", {fam: "NQ", side: "long"}), "Test-Signal gesendet");
+  if (b("tryIt")) b("tryIt").onclick = () => act(() => api("/api/test-signal", {fam: "NQ", side: "long"}).then(r => { if (r && r.status === "test") toast("Test-Signal angekommen ✓ – nur geprüft, keine echte Order"); return r; }), "");
 }
 function timers() {
   (S.pending || []).forEach(p => { const el = $(`#s-${p.id} .timer`); if (el) { const s = Math.max(0, Math.round(p.expires - Date.now() / 1000)); el.textContent = `noch ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; } });
@@ -4542,7 +4542,7 @@ function settings() {
     ${field("ngt", "ngrok-Schlüssel für feste Adresse", (c.tunnel || {}).ngrok_token, {type: "password", help: "Kostenlos: ngrok.com → registrieren → im Dashboard „Your Authtoken“ kopieren und hier einfügen"})}
     <div><span class="lbl">Webhook-Adresse für den Alert</span><div class="copyrow"><div class="code" id="hook">${esc(S.hook_url || "wird automatisch erzeugt …")}</div><button class="btn" id="cp" ${S.hook_url ? "" : "disabled"}>Kopieren</button></div></div>
     <div><span class="lbl">Alert-Nachricht</span><div class="copyrow"><div class="code" id="msgTpl">{{strategy.order.alert_message}}</div><button class="btn" id="cp2">Kopieren</button></div></div>
-    <div class="inline wrap-gap"><button class="btn" id="cpPine2">Strategie-Script kopieren</button><button class="btn" id="tL">Test-Signal senden</button><button class="btn" id="tNet">Webhook über Internet testen</button></div>
+    <div class="inline wrap-gap"><button class="btn" id="cpPine2">Strategie-Script kopieren</button><button class="btn" id="tL" title="Prüft, ob die App ein Signal verarbeitet. Bei MT5 wird NIE eine echte Order geschickt.">Test-Signal senden</button><button class="btn" id="tNet">Webhook über Internet testen</button></div>
     ${intro("„Test-Signal“ prüft nur die App, „über Internet testen“ den ganzen Weg wie bei TradingView.")}`)}
 
   ${sec("mt5", "MetaTrader 5 & Copytrading", m5.accounts.length ? `${m5.accounts.length} ${m5.accounts.length === 1 ? "Konto" : "Konten"}${m5cc.enabled ? " · Copytrading an" : ""}${c.broker === "mt5" ? " · Bot handelt über MT5" : c.broker === "paper" ? " · Bot handelt nur Paper" : ""}` : (c.broker === "paper" ? "Bot handelt nur Paper · " : "") + "Mehrere Konten gleichzeitig handeln, z. B. FTMO", m5Chip, `
@@ -4787,7 +4787,8 @@ function settings() {
     try { const r = await api("/api/hook/selftest", {}); toast(`Webhook über das Internet erreichbar (${r.ms} ms). Kommt trotzdem nichts an, liegt es am Alert in TradingView.`); }
     catch (e) { toast(e.message); }
     b.disabled = false; b.textContent = "Webhook über Internet testen"; };
-  $("#tL").onclick = () => act(() => api("/api/test-signal", {fam: "NQ", side: "long"}).then(r => { TAB = "cockpit"; setHash("cockpit"); return r; }), "Test-Signal gesendet");
+  $("#tL").onclick = () => act(() => api("/api/test-signal", {fam: "NQ", side: "long"}).then(r => { TAB = "cockpit"; setHash("cockpit");
+    toast(r && r.status === "test" ? "Test-Signal angekommen ✓ – nur geprüft, keine echte Order" : r && r.status === "blockiert" ? "Test-Signal angekommen – vom Bot geblockt: " + (r.reason || "") : "Test-Signal gesendet (Paper-Konto)"); return r; }), "");
   const pr = $("#pr"); if (pr) pr.onclick = () => confirmBtn(pr, "Alle Paper-Trades löschen?", () => act(() => api("/api/paper/reset", {}), "Paper-Konto zurückgesetzt").then(() => render(true)));
   const cpPhone = $("#cpPhone"); if (cpPhone) cpPhone.onclick = () => copyText(phoneUrl, "Adresse");
   $("#rt").onclick = () => confirmBtn($("#rt"), "Alte Adresse wird ungültig. Sicher?", () => act(() => api("/api/token", {}), "Neue Adresse erzeugt: im TradingView-Alert ersetzen").then(() => render(true)));

@@ -1040,7 +1040,9 @@ class Engine:
             if kind == "exit" or action in ("exit", "close", "flat"):
                 return self._on_exit(payload)
             if action in ("buy", "sell", "long", "short"):
-                return self._on_entry(payload)
+                # „test“: true in der Alert-Nachricht → nur prüfen, nie handeln (bei echtem Broker)
+                is_test = str(payload.get("test") or "").lower() in ("1", "true", "ja", "yes")
+                return self._on_entry(payload, is_test=is_test)
             raise ValueError("Unbekannte Nachricht: 'action' muss buy, sell oder exit sein")
 
     @staticmethod
@@ -1485,6 +1487,15 @@ class Engine:
             self.db.add_signal(base)
             self.db.log(f"Signal {side.upper()} {root} blockiert: {guard}", "warn")
             return {"ok": False, "status": "blockiert", "reason": guard}
+
+        if is_test and self.broker.name != "paper":
+            # Test-Signal bei echtem Broker (MT5): nur prüfen, NIE eine Order schicken
+            why = (f"Test-Signal: angekommen und geprüft (wäre {qty}× {root} @ {price:.2f}, Stop {sl:.2f}) – "
+                   "Test-Signale gehen bei einem echten Broker nie in den Markt")
+            base.update(status="test", reason=why)
+            self.db.add_signal(base)
+            self.db.log(why)
+            return {"ok": True, "status": "test", "reason": why}
 
         for old in self.db.pending():   # ältere offene Vorschläge derselben Familie ersetzen
             if family(old["root"]) == fam:

@@ -1,6 +1,6 @@
 {
-  "version": "3.37.4",
-  "file": "releases/FVG-Trader-3.37.4.cmd",
-  "sha256": "b62d57e8bfe61d6176259640c7ec2de7b4f72c41756650a91f5c8487d82b2499",
-  "notes": "Chart: MT5-Kerzen wieder vollständig (FVG-Bridge 2.13 – fremde Symbole in der Liste blockieren nicht mehr); veraltete MT5-Kerzen → anderes Konto bzw. TradingView-Kerzen mit Hinweis"
+  "version": "3.37.5",
+  "file": "releases/FVG-Trader-3.37.5.cmd",
+  "sha256": "14808ed46148a5b9b848d13b816ac01c106338ae75d91b52eb399f302c0acc70",
+  "notes": "Sicherheit: Test-Signale (Knopf in der App oder \"test\": true im Alert) gehen bei MT5 nie mehr in den Markt – nur prüfen und anzeigen"
 }
