@@ -1905,14 +1905,20 @@ function cvBind() {
     CV.v.i0 = at - k * w; CV.v.i1 = CV.v.i0 + w;
     cvClamp(); cvDraw();
   }, {passive: false});
+  const lineAt = (x, y) => (CV.lineHits || []).find(h => x >= h.x0 - 4 && x <= h.x1 + 4 && Math.abs(y - h.y) <= 11);
+  const priceAt = y => { const g = CV.g, t = (CV.data && CV.data.tick) || 0.25; const p = g.yr[0] + (g.ph - y) / g.ph * (g.yr[1] - g.yr[0]); return Math.round(p / t) * t; };
   cv.addEventListener("pointerdown", e => {
     if (!CV.v || !CV.g) return;
     const [x, y] = pos(e);
     cv.setPointerCapture(e.pointerId);
+    const hit = lineAt(x, y);
+    if (hit) { drag = {line: hit, moved: false}; CV.dragLine = {id: hit.id, kind: hit.kind, price: priceAt(y)}; return; }
     drag = {x, y, i0: CV.v.i0, i1: CV.v.i1, axis: x > CV.g.pw, moved: false, yr: CV.g.yr.slice()};
   });
   cv.addEventListener("pointermove", e => {
     const [x, y] = pos(e);
+    if (drag && drag.line) { drag.moved = true; CV.dragLine.price = priceAt(y); CV.hover = [x, y]; cvDraw(); return; }
+    cv.style.cursor = !drag && lineAt(x, y) ? "ns-resize" : "";
     if (drag && CV.g) {
       const dx = x - drag.x, dy = y - drag.y;
       if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
@@ -1931,9 +1937,27 @@ function cvBind() {
   });
   cv.addEventListener("pointerup", e => {
     const [x, y] = pos(e);
+    if (drag && drag.line) {   // Ziel/Stop gezogen: nach Rückfrage beim Broker ändern
+      const h = drag.line, dl = CV.dragLine; drag = null;
+      if (!drag_ok(h, dl)) { CV.dragLine = null; cvDraw(); return; }
+      const appPrice = Math.round((dl.price - h.shift) * 100) / 100, name = h.kind === "tp" ? "Ziel" : "Stop";
+      if (!confirm(`${name} auf ${px(appPrice)} verschieben? Das gilt für alle Konten dieser Position.`)) { CV.dragLine = null; cvDraw(); return; }
+      act(() => api(`/api/position/${h.id}/modify`, {[h.kind]: appPrice}), `${name} auf ${px(appPrice)} verschoben`).finally(() => { CV.dragLine = null; cvLoad(false); });
+      return;
+    }
     if (drag && !drag.moved && !drag.axis) cvPick(x, y);
     drag = null;
   });
+  // Ziel muss auf der Gewinn-Seite, Stop auf der Verlust-Seite des aktuellen Kurses bleiben
+  const drag_ok = (h, dl) => {
+    if (!dl || !drag_moved_enough(h, dl)) return false;
+    const up = h.side === "long", cur = h.cur;
+    if (cur == null) return true;
+    const ok = h.kind === "tp" ? (up ? dl.price > cur : dl.price < cur) : (up ? dl.price < cur : dl.price > cur);
+    if (!ok) toast(h.kind === "tp" ? "Ziel muss auf der Gewinn-Seite des aktuellen Kurses liegen" : "Stop muss auf der Verlust-Seite des aktuellen Kurses liegen");
+    return ok;
+  };
+  const drag_moved_enough = (h, dl) => Math.abs(CV.g.Y(dl.price) - h.y) >= 3;
   cv.addEventListener("pointerleave", () => { CV.hover = null; cvDraw(); });
   cv.addEventListener("dblclick", () => { cvResetView(); cvDraw(); });
   cv.addEventListener("keydown", e => {
@@ -2131,6 +2155,39 @@ function cvDrawNow() {
     const txt = per >= 360 || mins === 0 ? new Date(cs[i][0]).toLocaleDateString("de-DE", {day: "2-digit", month: "2-digit"}) + (mins ? " " + fmt(cs[i][0]) : "") : fmt(cs[i][0]);
     ctx.textAlign = "center"; ctx.fillText(txt, x, ph + 15); ctx.textAlign = "left";
   }
+  // Offene Positionen wie in TradingView: Einstieg, Ziel (TP) und Stop (SL) als Linien mit Live-Betrag in $,
+  // Ziel und Stop lassen sich am Schild mit der Maus/dem Finger verschieben
+  CV.lineHits = [];
+  if (on("trades") && d.live) for (const t of L.trades) {
+    if (t.status !== "offen" || (sb && sb.o !== t)) continue;
+    const P = (S.positions || []).find(x => x.id === t.id); if (!P) continue;
+    const m = posMath(P), dd = t.side === "long" ? 1 : -1, shift = t.entry - P.entry;   // Chart-Kurs (z. B. MT5) ↔ App-Kurs
+    const move = ((P.last ?? P.entry) - P.entry) * dd;
+    const perPt = Math.abs(move) >= 0.5 && P.upnl != null ? P.upnl / move : m.usdOf(1);   // $ je Punkt, live aus MT5
+    const money = v => (v >= 0 ? "+" : "−") + Math.abs(v).toLocaleString("de-DE", {minimumFractionDigits: 2, maximumFractionDigits: 2}) + " $";
+    const dragging = CV.dragLine && CV.dragLine.id === t.id ? CV.dragLine : null;
+    const lines = [["entry", t.entry, t.side === "long" ? C.up : "#f23645", `${t.side === "long" ? "LONG" : "SHORT"} ${t.qty} · ${money(P.upnl ?? 0)}`, false]];
+    const tpP = dragging && dragging.kind === "tp" ? dragging.price : t.tp, slP = dragging && dragging.kind === "sl" ? dragging.price : t.sl;
+    if (tpP != null) lines.push(["tp", tpP, "#089981", `TP ≈ ${money((tpP - t.entry) * dd * perPt)}`, true]);
+    if (slP != null) lines.push(["sl", slP, "#f23645", `SL ≈ ${money((slP - t.entry) * dd * perPt)}`, true]);
+    for (const [kind, price, col, txt, drag] of lines) {
+      const y = Math.round(Y(price)) + .5; if (y < -10 || y > ph + 10) continue;
+      ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.setLineDash(kind === "entry" ? [] : [6, 4]);
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(pw, y); ctx.stroke(); ctx.setLineDash([]);
+      ctx.font = `600 11px ${C.font}`;
+      const w = ctx.measureText(txt).width + 14, hh = 18, bx = Math.round(pw * 0.42 - w / 2), by = y - hh / 2;
+      ctx.fillStyle = C.dk ? "#131722" : "#fff"; cvRRect(ctx, bx, by, w + (drag ? 20 : 0), hh, 3); ctx.fill();
+      ctx.strokeStyle = col; ctx.stroke(); ctx.fillStyle = col; ctx.fillText(txt, bx + 7, by + 13);
+      if (drag) {   // Griff zum Ziehen (⇕)
+        const gx = bx + w; ctx.beginPath(); ctx.moveTo(gx + .5, by + 2); ctx.lineTo(gx + .5, by + hh - 2); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(gx + 10, by + 4); ctx.lineTo(gx + 6.5, by + 8); ctx.lineTo(gx + 13.5, by + 8); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(gx + 10, by + hh - 4); ctx.lineTo(gx + 6.5, by + hh - 8); ctx.lineTo(gx + 13.5, by + hh - 8); ctx.closePath(); ctx.fill();
+        CV.lineHits.push({id: t.id, kind, x0: bx, x1: bx + w + 20, y, shift, side: t.side, entry: t.entry, cur: P.last != null ? P.last + shift : null});
+      }
+      ctx.font = `12px ${C.font}`;
+      CV.axisTags = (CV.axisTags || []).concat([[price, col]]);
+    }
+  }
   // letzter Kurs
   const lastC = cs[cs.length - 1], lc = d.live_px ? d.live_px.price : lastC[4], yl = Y(lc), lup = lc >= lastC[1];
   if (yl > -20 && yl < ph + 20) {
@@ -2143,6 +2200,11 @@ function cvDrawNow() {
     if (cd) { ctx.font = `12px ${C.font}`; ctx.fillText(cd, pw + 6, y0 + 27); }
     ctx.font = `12px ${C.font}`;
   }
+  for (const [p0, col] of CV.axisTags || []) {   // Preis-Schilder der offenen Positionen
+    const y = Y(p0); if (y < -8 || y > ph + 8) continue;
+    ctx.fillStyle = col; ctx.fillRect(pw + 1, y - 9, AX - 2, 18); ctx.fillStyle = "#fff"; ctx.font = `12px ${C.font}`; ctx.fillText(pfmt(p0), pw + 6, y + 4);
+  }
+  CV.axisTags = [];
   if (sb) {   // Preis-Schilder rechts wie bei TradingView
     const tag = (p, bg) => { const y = Y(p); if (y < -8 || y > ph + 8) return; ctx.fillStyle = bg; ctx.fillRect(pw, y - 8, AX, 16); ctx.fillStyle = "#fff"; ctx.fillText(pfmt(p), pw + 6, y + 4); };
     if (sb.tp) tag(sb.tp, "#089981"); if (sb.sl) tag(sb.sl, "#f23645"); tag(sb.entry, C.dk ? "#5d606b" : "#787b86");

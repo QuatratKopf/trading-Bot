@@ -1,6 +1,6 @@
 {
-  "version": "3.37.6",
-  "file": "releases/FVG-Trader-3.37.6.cmd",
-  "sha256": "5733c1fd15c4503a64f64cb7542931946c634f5c7bfa9d618eae6c715384731a",
-  "notes": "„Trade von Hand“ im Cockpit standardmäßig aus, einschaltbar in den Einstellungen"
+  "version": "3.38.0",
+  "file": "releases/FVG-Trader-3.38.0.cmd",
+  "sha256": "09a5b9987a574c8eef089f9a98f05dc1aa824fb00432d48a433459783aea751f",
+  "notes": "Chart: offene Positionen mit TP-, SL- und Einstiegslinie wie in TradingView, live in $ (TP ≈ +…, SL ≈ −…, Position ±…); Ziel und Stop per Ziehen am Schild verschieben (mit Rückfrage)"
 }
