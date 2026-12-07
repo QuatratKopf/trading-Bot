@@ -1,6 +1,6 @@
 {
-  "version": "3.39.1",
-  "file": "releases/FVG-Trader-3.39.1.cmd",
-  "sha256": "6345b8e9ecd92303c27a481434f5c622eaa5d8ed57aa875f9aedc39f248a4e5f",
-  "notes": "Trade von Hand: schickt TradingView gerade keine Kurse, kommt der Kurs live aus MT5; Vorschau sofort (wartet nicht mehr auf den Bot)"
+  "version": "3.39.2",
+  "file": "releases/FVG-Trader-3.39.2.cmd",
+  "sha256": "4b453b761748c077facf0478ee7115342ae2c591c577bb57da25733e6fe996c1",
+  "notes": "Chart: springt bei offenem Trade nicht mehr hin und her (live angehängte Kerzen bleiben beim Neuladen erhalten)"
 }

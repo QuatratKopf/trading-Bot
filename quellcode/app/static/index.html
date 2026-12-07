@@ -1799,7 +1799,7 @@ async function cvLoad(reset) {
   // läuft noch eine Anfrage: danach sofort mit dem neuen Wunsch (z. B. Klick auf eine Entscheidung) neu laden
   if (CV.busy && Date.now() - (CV.busyAt || 0) < 30000) { CV.again = true; return; }
   CV.busy = true; CV.busyAt = Date.now(); CV.again = false;
-  const keepRight = CV.v && CV.data && CV.v.i1 >= CV.data.candles.length - 0.5;
+  const keepRight = CV.v && CV.data && CV.v.i1 >= CV.data.candles.length - 0.5, prevLen = CV.data ? CV.data.candles.length : 0;
   const want = () => [CV.fam, CV.day, CV.tf, cvSrc(), CV.focus || ""].join("|");
   const asked = want();
   try {
@@ -1811,12 +1811,16 @@ async function cvLoad(reset) {
     if (d.error) throw new Error(d.error);
     d.real = d.candles.length;
     d.candles = d.candles.concat(d.forming || []);   // laufende Kerze(n) aus dem Live-Kurs hinten anhängen
-    const same = CV.data && CV.data.day === d.day && CV.data.tf === d.tf && CV.data.fam === d.fam;
+    const same = CV.data && CV.data.day === d.day && CV.data.tf === d.tf && CV.data.fam === d.fam && (CV.data.src || "tv") === (d.src || "tv");
+    if (same && d.candles.length) {   // schon live angehängte neuere Kerzen behalten, sonst springt der Chart hin und her
+      const lastT = d.candles[d.candles.length - 1][0], extra = CV.data.candles.filter(c => c[0] > lastT);
+      if (extra.length) d.candles = d.candles.concat(extra);
+    }
     CV.data = d; CV.err = null;
     if (CV.day === "last") CV.day = d.day;
     if (CV.focus) cvFocus();
     else if (!same || reset || !CV.v) cvResetView();
-    else if (keepRight) { const w = CV.v.i1 - CV.v.i0; CV.v.i1 = d.candles.length + 2; CV.v.i0 = CV.v.i1 - w; }
+    else if (keepRight && d.candles.length !== prevLen) { const w = CV.v.i1 - CV.v.i0; CV.v.i1 = d.candles.length + 2; CV.v.i0 = CV.v.i1 - w; }
   } catch (e) { CV.err = e.message; }
   CV.busy = false;
   if (CV.again) { CV.again = false; return cvLoad(true); }
