@@ -3767,10 +3767,11 @@ function manualBox() {
 async function manualPreview(side) {
   const body = {fam: $("#mtFam") ? $("#mtFam").value : "NQ", side, stop_pts: $("#mtPts").value, rr: $("#mtRR").value};
   let p;
-  try { p = await api("/api/manual-trade", body); } catch (e) { return toast(e.message); }
+  const btn = document.querySelector(`[data-mside="${side}"]`) || null; if (btn) btn.disabled = true;
+  try { p = await api("/api/manual-trade", body, 15000); } catch (e) { return toast(e.message); } finally { if (btn) btn.disabled = false; }
   const up = side === "long", f = v => v.toLocaleString("de-DE", {minimumFractionDigits: 2, maximumFractionDigits: 2});
   const close = modal(`<h2 style="font-size:18px"><span class="${up ? "pos" : "neg"}">${up ? "▲ LONG" : "▼ SHORT"}</span> ${esc(p.fam)} von Hand</h2>
-    <dl class="mt-kv"><dt>Einstieg (jetzt)</dt><dd class="mono">${f(p.price)}</dd>
+    <dl class="mt-kv"><dt>Einstieg (jetzt)</dt><dd class="mono">${f(p.price)}${p.price_src === "MT5" ? ' <span class="hint">· Kurs aus MT5</span>' : ""}</dd>
       <dt>Stop</dt><dd class="mono neg">${f(p.sl)} · ${String(p.stop_pts).replace(".", ",")} Pkt. · −${usd(p.risk_usd)}</dd>
       <dt>Ziel</dt><dd class="mono pos">${f(p.tp)} · ${String(p.rr).replace(".", ",")} R · +${usd(p.win_usd)}</dd>
       <dt>Größe</dt><dd class="mono">${p.qty}× ${esc(p.root)} (Rechnung des Bots)</dd>

@@ -1,6 +1,6 @@
 {
-  "version": "3.39.0",
-  "file": "releases/FVG-Trader-3.39.0.cmd",
-  "sha256": "5c1f87d70ff94b4f8ef018124502b34e7d40621b5fd95b0ec5014f636b4f2c49",
-  "notes": "Lernmodul: Strukturbruch (MSS) wird getrennt nach ChoCH (Wende) und BOS (Fortsetzung) ausgewertet; für den Handel zählen beide weiter als eine Bestätigung"
+  "version": "3.39.1",
+  "file": "releases/FVG-Trader-3.39.1.cmd",
+  "sha256": "6345b8e9ecd92303c27a481434f5c622eaa5d8ed57aa875f9aedc39f248a4e5f",
+  "notes": "Trade von Hand: schickt TradingView gerade keine Kurse, kommt der Kurs live aus MT5; Vorschau sofort (wartet nicht mehr auf den Bot)"
 }

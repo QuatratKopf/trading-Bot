@@ -2330,14 +2330,20 @@ class Engine:
         Notaus, News-Pause, max. offene Positionen und Tageslimits gelten weiter. confirm=False = nur Vorschau."""
         if not self.cfg.get("manual_trade"):
             raise ValueError("„Trade von Hand“ ist aus. Einschalten unter Einstellungen → „Trade von Hand“ im Cockpit zeigen.")
-        with self.lock:
+        import contextlib
+        # Vorschau nur lesen (wartet nicht auf den Bot), Ausführen mit Sperre
+        with (self.lock if b.get("confirm") else contextlib.nullcontext()):
             fam = str(b.get("fam") or "NQ").upper()
             if fam not in ("NQ", "ES"):
                 raise ValueError("Instrument NQ oder ES")
             side = "long" if str(b.get("side")) == "long" else "short"
             price, ts = self.last_price(fam)
+            src = "TradingView"
             if price is None or time.time() - (ts or 0) > 600:
-                raise ValueError(f"Kein aktueller Kurs für {fam} (TradingView schickt gerade nichts). Manueller Trade erst, wenn Kurse kommen.")
+                mp = self._mt5_price_app(fam)   # TradingView schickt gerade nichts: Live-Kurs aus MT5 nehmen
+                if mp is None:
+                    raise ValueError(f"Kein aktueller Kurs für {fam}: TradingView schickt gerade nichts und von MT5 kommt auch kein Kurs.")
+                price, src = mp, "MT5"
             ss = self.cfg["safe_stop"][fam]
             try:
                 pts = float(str(b.get("stop_pts") or ss["default"]).replace(",", "."))
@@ -2357,7 +2363,7 @@ class Engine:
                 raise ValueError(sized)
             root, qty, risk_usd = sized
             pv = INSTR[root]["pv"]
-            prev = {"fam": fam, "side": side, "price": price, "sl": sl, "tp": tp, "stop_pts": pts, "rr": rr, "root": root, "qty": qty,
+            prev = {"fam": fam, "side": side, "price": price, "price_src": src, "sl": sl, "tp": tp, "stop_pts": pts, "rr": rr, "root": root, "qty": qty,
                     "risk_usd": round(risk_usd, 2), "win_usd": round(abs(tp - price) * qty * pv, 2), "broker": self.broker.label,
                     "accounts": [self.broker.acc_name(lg) for lg, c in ((self.cfg.get("mt5") or {}).get("accounts") or {}).items() if c.get("bot")]
                     if self.broker.name == "mt5" else []}
@@ -2383,6 +2389,34 @@ class Engine:
                                 "flags": ["Manuell aus der App"], "status": "wird ausgeführt", "reason": "", "bar_time": None, "confs": ""})
             self.db.log(f"Manueller Trade: {side.upper()} {qty}× {root} @ {price:.2f} · Stop {sl:.2f} · Ziel {tp:.2f}")
             return dict(self._execute(self.db.signal(sid)), **prev)
+
+    def _mt5_price_app(self, fam):
+        """Aktueller Kurs aus MT5, umgerechnet auf die App-Skala (TradingView-Kurse): MT5-Mitte minus dem üblichen
+        Abstand zwischen MT5- und TradingView-Kerzen (Median der letzten Tage). None, wenn kein MT5-Kurs da ist."""
+        if self.broker.name != "mt5":
+            return None
+        got = self._chart_mt5_src(fam)
+        if not got:
+            return None
+        lg, sym, rows = got
+        st = self.mt5_link.accounts().get(str(lg)) or {}
+        spec = (st.get("symbols") or {}).get(sym) or {}
+        if not st.get("online") or not spec.get("bid"):
+            return None
+        mid = (spec["bid"] + spec["ask"]) / 2
+        since = (time.time() - 5 * 86400) * 1000
+        tv = {x[0]: x[1] for x in self.db.read("SELECT t, c FROM bars1 WHERE fam=? AND t>=?", (fam, since))}
+        diffs = sorted(r[4] - tv[r[0]] for r in rows if r[0] in tv)
+        if not diffs:   # keine 1-Minuten-Kerzen von TradingView: mit der letzten Chart-Kerze vergleichen
+            bar = self.last_bar.get(fam)
+            if bar and bar.get("time"):   # Kerzen-Beginn; ihr Schluss liegt in der letzten Minute der Kerze
+                bt = int(bar["time"] + (self.chart_tf.get(fam) or 300000) - 60000) // 60000 * 60000
+                mt = next((r[4] for r in reversed(rows) if r[0] <= bt), None)
+                if mt is not None:
+                    diffs = [mt - bar["close"]]
+        if not diffs:
+            return None
+        return round_tick(mid - diffs[len(diffs) // 2], INSTR[fam]["tick"])
 
     def test_signal(self, fam, side):
         with self.lock:
