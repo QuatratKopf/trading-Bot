@@ -1,6 +1,6 @@
 {
-  "version": "3.38.0",
-  "file": "releases/FVG-Trader-3.38.0.cmd",
-  "sha256": "09a5b9987a574c8eef089f9a98f05dc1aa824fb00432d48a433459783aea751f",
-  "notes": "Chart: offene Positionen mit TP-, SL- und Einstiegslinie wie in TradingView, live in $ (TP ≈ +…, SL ≈ −…, Position ±…); Ziel und Stop per Ziehen am Schild verschieben (mit Rückfrage)"
+  "version": "3.39.0",
+  "file": "releases/FVG-Trader-3.39.0.cmd",
+  "sha256": "5c1f87d70ff94b4f8ef018124502b34e7d40621b5fd95b0ec5014f636b4f2c49",
+  "notes": "Lernmodul: Strukturbruch (MSS) wird getrennt nach ChoCH (Wende) und BOS (Fortsetzung) ausgewertet; für den Handel zählen beide weiter als eine Bestätigung"
 }

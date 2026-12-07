@@ -44,6 +44,9 @@ CF_FACTORS = {
 }
 CF_KEYS = tuple(CF_FACTORS)
 CF_BIT = {k: 1 << i for i, k in enumerate(CF_KEYS)}
+# Zusatz-Bit (zählt NICHT als eigene Bestätigung): der Strukturbruch (MSS) war ein ChoCH, also der erste Bruch gegen die
+# bisherige Struktur (Wende). Ohne dieses Bit war es ein BOS (Bruch mit der Struktur, Fortsetzung). Nur fürs Lernmodul.
+CF_CHOCH = 1 << 20
 # Welche Bestätigung ein Auslöser selbst schon mitbringt (zählt als eine)
 DC_OWN = {"fvg": "fvg", "ob": "ob", "sweep": "sweep", "judas": "sweep", "pdhl": "sweep", "crt": "sweep", "bos": "mss"}
 CF_TRIPLES = (("sweep", "mss", "htf"), ("sweep", "mss", "fvg"), ("sweep", "mss", "pd"), ("sweep", "mss", "kerze"),
@@ -95,7 +98,8 @@ def cf_compute(o, h, l, c, P, tf):
     hi_min = lo_max = None
     sw_l, sw_s = (-10 ** 9, 0.0), (-10 ** 9, 0.0)   # letzter Sweep: (Kerze, Extrem)
     last_sh = last_sl = None
-    mss_d, mss_i, mss_lv = 0, -10 ** 9, 0.0
+    mss_d, mss_i, mss_lv, mss_ch = 0, -10 ** 9, 0.0, False
+    struct_d = 0   # Richtung des letzten Strukturbruchs (jede Schlusskerze durch ein Zwischenhoch/-tief)
     zl, zs, obl, obs = [], [], [], []   # offene Zonen: [oben, unten, verfällt]
     rt_l = rt_s = ort_l = ort_s = -10 ** 9
     ema, ema2, em = c[0], c[0], [0.0] * N
@@ -209,11 +213,13 @@ def cf_compute(o, h, l, c, P, tf):
         if a:
             if last_sh is not None and cl > last_sh:
                 if cl - op >= a:
-                    mss_d, mss_i, mss_lv = 1, i, last_sh
+                    mss_d, mss_i, mss_lv, mss_ch = 1, i, last_sh, struct_d < 0   # vorher abwärts → ChoCH
+                struct_d = 1
                 last_sh = None
             if last_sl is not None and cl < last_sl:
                 if op - cl >= a:
-                    mss_d, mss_i, mss_lv = -1, i, last_sl
+                    mss_d, mss_i, mss_lv, mss_ch = -1, i, last_sl, struct_d > 0
+                struct_d = -1
                 last_sl = None
         if i >= 2 * PM:
             j = i - PM
@@ -311,9 +317,9 @@ def cf_compute(o, h, l, c, P, tf):
             fs |= B_SW
         if i - mss_i <= w_ms:
             if mss_d > 0 and cl > mss_lv:
-                fl |= B_MSS
+                fl |= B_MSS | (CF_CHOCH if mss_ch else 0)
             elif mss_d < 0 and cl < mss_lv:
-                fs |= B_MSS
+                fs |= B_MSS | (CF_CHOCH if mss_ch else 0)
         if i - ort_l < w_rt:
             fl |= B_OB
         if i - ort_s < w_rt:

@@ -13,7 +13,7 @@ import uuid
 
 from brokers import BROKERS, MT5_PEAKS, BrokerError, Mt5Copier, Mt5Link, Mt5Terminals, mt5_closed_today, mt5_cons_cap, mt5_day_pnl, mt5_eff_conf, mt5_peak, mt5_rule_limits, mt5_rule_room
 from db import DB
-from discovery import CF_BIT, CF_FACTORS, CF_KEYS, DC_DETECTORS, DC_ORIGIN, DC_OWN, DC_SESSIONS, DC_TPS, cf_compute, cf_keys, cf_mask, cf_reqs  # noqa: E501
+from discovery import CF_BIT, CF_CHOCH, CF_FACTORS, CF_KEYS, DC_DETECTORS, DC_ORIGIN, DC_OWN, DC_SESSIONS, DC_TPS, cf_compute, cf_keys, cf_mask, cf_reqs  # noqa: E501
 from discovery import BS_PARTS, bias_compute, bs_sess
 from discovery import dc_describe, dc_detect, dc_evaluate, dc_in_sb, dc_model, dc_name_of, dc_prepare, dc_simulate, dc_stats
 
@@ -1403,6 +1403,8 @@ class Engine:
             ctx["nconf"] = str(min(cf_n, 5))
             for k_ in CF_KEYS:
                 ctx["c_" + k_] = "ja" if k_ in cf["keys"] else "nein"
+            if cf.get("mss_art"):
+                ctx["mss_art"] = cf["mss_art"]
         # Bias: die Tagesrichtung aus der Analyse zu Beginn der Session
         bias, b_mode = None, self.cfg["bias"]["mode"]
         if b_mode != "aus" and not is_test:
@@ -1615,10 +1617,13 @@ class Engine:
             got = self._conf_series(fam, bar_ms)
             if got:
                 F = got[0]
-                keys = [k for k in cf_keys((F[0] if side == "long" else F[1])[-1]) if use.get(k, True)]
+                mask = (F[0] if side == "long" else F[1])[-1]
+                keys = [k for k in cf_keys(mask) if use.get(k, True)]
                 if own and own not in keys:
                     keys.insert(0, own)
                 out.update(keys=keys, ok=True)
+                if mask & CF_BIT["mss"]:   # Art des Strukturbruchs (nur fürs Lernmodul, zählt nicht extra)
+                    out["mss_art"] = "ChoCH" if mask & CF_CHOCH else "BOS"
         except Exception as e:  # noqa: BLE001  lieber blocken als mit falschen Bestätigungen handeln
             self.db.log(f"Bestätigungen nicht bestimmbar: {e}", "warn")
         return out
@@ -1643,6 +1648,7 @@ class Engine:
     def confluence_view(self):
         """Lernen aus den Bestätigungen: Wie liefen Signale mit vielen/wenigen und mit/ohne einzelne Bestätigung?"""
         by_n, fac = {}, {k: {"mit": [], "ohne": []} for k in CF_KEYS}
+        mss_art = {"ChoCH": [], "BOS": []}
         for x in self.db.rows("SELECT r, ctx FROM shadow WHERE status='geschlossen' AND r IS NOT NULL"):
             try:
                 c = json.loads(x["ctx"] or "{}")
@@ -1654,15 +1660,21 @@ class Engine:
             for k in CF_KEYS:
                 if "c_" + k in c:
                     fac[k]["mit" if c["c_" + k] == "ja" else "ohne"].append(x["r"])
+            if c.get("mss_art") in mss_art:
+                mss_art[c["mss_art"]].append(x["r"])
 
         def summ(rs):
-            return {"n": len(rs), "avg": round(sum(rs) / len(rs), 3) if rs else None,
-                    "wr": round(sum(1 for r in rs if r > 0) / len(rs) * 100, 1) if rs else None}
+            n = len(rs)
+            m = sum(rs) / n if n else None
+            return {"n": n, "avg": round(m, 3) if n else None,
+                    "wr": round(sum(1 for r in rs if r > 0) / n * 100, 1) if n else None,
+                    "sd": round((sum((r - m) ** 2 for r in rs) / (n - 1)) ** 0.5, 3) if n > 1 else None}
         cfc = self.cfg["confluence"]
         return {"enabled": cfc["enabled"], "min": cfc["min"], "use": cfc["use"],
                 "factors": [{"key": k, "name": v["name"], "short": v["short"], "text": v["text"],
                              "mit": summ(fac[k]["mit"]), "ohne": summ(fac[k]["ohne"])} for k, v in CF_FACTORS.items()],
                 "by_n": {k: summ(v) for k, v in sorted(by_n.items())}, "now": self.confluence_now(),
+                "mss_art": {k: summ(v) for k, v in mss_art.items()},
                 "since": self.cfg.get("learn_epoch") or 0}
 
     def _safe_stop(self, fam, side, entry, sl, tp):

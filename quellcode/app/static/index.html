@@ -2340,6 +2340,22 @@ function biasLearn() {
       return `<span class="chip ${x.n >= 30 && x.hit >= 55 ? "good" : x.n >= 30 && x.hit <= 47 ? "bad" : "mute"}" title="${x.n} Sessions">${n} ${String(x.hit).replace(".", ",")} %</span>`; }).join("")}
       <span class="hint">gesamt ${String(B[k].stats.alle.hit).replace(".", ",")} % aus ${B[k].stats.alle.n} Sessions</span></div>`).join("")}</div>`;
 }
+// Strukturbruch aufgeteilt: ChoCH (erste Wende) gegen BOS (Fortsetzung) – nur Auswertung, für den Handel zählen beide als „MSS“
+function mssSplit(v) {
+  const m = v.mss_art || {}, c = m.ChoCH || {n: 0}, b = m.BOS || {n: 0};
+  if (!c.n && !b.n) return `<p class="hint" style="margin:8px 0 0">Strukturbruch: Ab jetzt wird getrennt gezählt, ob es ein <b>ChoCH</b> (erste Wende) oder ein <b>BOS</b> (Fortsetzung) war. Noch keine Signale.</p>`;
+  const r = x => x.n ? `<b class="mono ${cls(x.avg)}">${x.avg > 0 ? "+" : ""}${num2(x.avg)} R</b> <span class="hint">(${x.n} · ${pct(x.wr)})</span>` : '<span class="hint">–</span>';
+  // „klar besser“ nur bei genug Signalen, mind. 0,15 R Abstand UND statistisch deutlich (z ≥ 2), sonst könnte es Zufall sein
+  const need = 30, ready = c.n >= need && b.n >= need, d = ready ? c.avg - b.avg : 0;
+  const se = ready && c.sd != null && b.sd != null ? Math.sqrt(c.sd ** 2 / c.n + b.sd ** 2 / b.n) : null, z = se ? d / se : 0;
+  const verdict = !ready ? `<span class="chip mute">lernt noch (je ${need} nötig)</span>`
+    : d >= 0.15 && z >= 2 ? '<span class="chip good">ChoCH klar besser</span>' : d <= -0.15 && z <= -2 ? '<span class="chip good">BOS klar besser</span>'
+    : '<span class="chip mute">kein klarer Unterschied</span>';
+  return `<table class="cf-t" style="margin-top:10px"><thead><tr><th class="t">Strukturbruch (MSS) aufgeteilt</th><th>Ø Ergebnis</th><th class="t"></th></tr></thead><tbody>
+    <tr><td class="t" title="Erster Bruch gegen die bisherige Struktur: die Richtung dreht">ChoCH (Wende)</td><td>${r(c)}</td><td class="t" rowspan="2">${verdict}</td></tr>
+    <tr><td class="t" title="Bruch in Richtung der bisherigen Struktur: der Trend läuft weiter">BOS (Fortsetzung)</td><td>${r(b)}</td></tr></tbody></table>
+    <p class="hint" style="margin:6px 0 0">Nur Auswertung: Für den Handel zählen beide weiter als eine Bestätigung „MSS“.</p>`;
+}
 function cfCard() {
   const v = LO.cf; if (!v) return "";
   const rAvg = x => x && x.n ? `<b class="mono ${cls(x.avg)}">${x.avg > 0 ? "+" : ""}${num2(x.avg)} R</b> <span class="hint">(${x.n})</span>` : '<span class="hint">–</span>';
@@ -2352,7 +2368,7 @@ function cfCard() {
       <button class="btn" data-set="conf" style="align-self:flex-start">Einstellen</button></div>
     ${total ? `<div class="grid2" style="margin-top:12px">
       <div class="scroll"><table class="cf-t"><thead><tr><th class="t">Bestätigung</th><th>mit</th><th>ohne</th><th class="t"></th></tr></thead><tbody>${v.factors.map(f =>
-        `<tr><td class="t" title="${esc(f.text)}">${esc(f.name)}${v.use[f.key] === false ? ' <span class="chip mute">zählt nicht</span>' : ""}</td><td>${rAvg(f.mit)}</td><td>${rAvg(f.ohne)}</td><td class="t">${verdict(f)}</td></tr>`).join("")}</tbody></table></div>
+        `<tr><td class="t" title="${esc(f.text)}">${esc(f.name)}${v.use[f.key] === false ? ' <span class="chip mute">zählt nicht</span>' : ""}</td><td>${rAvg(f.mit)}</td><td>${rAvg(f.ohne)}</td><td class="t">${verdict(f)}</td></tr>`).join("")}</tbody></table>${mssSplit(v)}</div>
       <div><table class="cf-t"><thead><tr><th class="t">Anzahl beim Signal</th><th>Signale</th><th>Treffer</th><th>Ø Ergebnis</th></tr></thead><tbody>${byN.map(([k, x]) =>
         `<tr><td class="t">${k}${k === "5" ? " oder mehr" : ""} ${+k >= v.min ? '<span class="chip good">wird genommen</span>' : '<span class="chip mute">zu wenig</span>'}</td><td>${x.n}</td><td>${pct(x.wr)}</td><td class="${cls(x.avg)}">${x.avg > 0 ? "+" : ""}${num2(x.avg)} R</td></tr>`).join("")}</tbody></table>
         <p class="hint" style="margin:8px 0 0">Ø Ergebnis je Signal in R (1 R = das Risiko des Trades), aus ${total} abgeschlossenen Signalen.</p></div></div>`
