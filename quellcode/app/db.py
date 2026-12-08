@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS simtrades (
     id TEXT PRIMARY KEY,
     signal_id TEXT, strat TEXT, setup TEXT, fam TEXT, side TEXT,
     entry REAL, sl REAL, tp REAL, opened REAL, closed REAL, exit REAL, r REAL,
-    status TEXT, bar_time REAL, reason TEXT, usd_pp REAL
+    status TEXT, bar_time REAL, reason TEXT, usd_pp REAL, tf REAL
 );
 CREATE TABLE IF NOT EXISTS variants (
     id TEXT PRIMARY KEY,

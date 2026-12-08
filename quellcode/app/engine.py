@@ -1456,6 +1456,7 @@ class Engine:
         # Die Signal-Kerze kommt oft erst Sekunden nach dem Signal an. Für die Bestätigungen kurz darauf warten.
         bt_ = self._num(p.get("time"))
         if (not is_test and not p.get("_late") and not isinstance(p.get("_confs"), dict) and self.cfg["confluence"]["enabled"]
+                and (self.cfg.get("strategies") or {}).get(self.strat_of(p.get("setup")), "echt") == "echt"   # Simulation wartet nicht
                 and bt_ and abs(bt_ / 1000 - time.time()) < 1800 and len(self._late) < 20):
             if not self._bar_in(fam, bt_):
                 self._late.append({"p": dict(p), "fam": fam, "bt": bt_, "until": time.time() + 20})
@@ -1486,7 +1487,7 @@ class Engine:
             self.db.add_signal(base)
             self.db.add_sim({"id": uuid.uuid4().hex[:10], "signal_id": sid, "strat": strat, "setup": base["setup"], "fam": fam,
                              "side": side, "entry": price, "sl": sl, "tp": tp, "opened": time.time(), "status": "offen",
-                             "bar_time": base["bar_time"], "reason": str(p.get("why") or "")[:160]})
+                             "bar_time": base["bar_time"], "reason": str(p.get("why") or "")[:160], "tf": self._num(p.get("tf"))})
             self.db.log(f"Simulation {name}: {side.upper()} {fam} @ {price:.2f} · Stop {sl:.2f} · Ziel {tp:.2f} ({base['setup']})")
             return {"ok": True, "status": "simuliert", "id": sid}
         sig_ts = base["bar_time"] / 1000 if base["bar_time"] and abs(base["bar_time"] / 1000 - time.time()) < 400 * 86400 else None
@@ -2546,7 +2547,13 @@ class Engine:
         """Simulierte Trades wie echte verfolgen: Stop oder Ziel (Stop zuerst, wenn beides in einer Kerze), sonst Sessionende."""
         bar_ny = ny_time(bar["time"] / 1000) if bar.get("time") else None
         for x in self.db.open_sims():
-            if x["fam"] != fam or not self._bar_after(x, bar):
+            if x["fam"] != fam:
+                continue
+            if x.get("bar_time") and bar.get("time"):
+                # erst Kerzen ab dem Schluss der Signal-Kerze (auch bei 1-Minuten-Signalen auf einem 5-Minuten-Hauptchart)
+                if bar["time"] < x["bar_time"] + (x.get("tf") or self.chart_tf.get(fam) or 300000):
+                    continue
+            elif not self._bar_after(x, bar):
                 continue
             long_ = x["side"] == "long"
             hit = None
@@ -6228,8 +6235,8 @@ class Engine:
                                                                "10 Minuten später an. Neues Script einspielen (Einstellungen → TradingView), dann sind die Bestätigungen aktuell"))
             else:
                 items.append(("conf", "Bestätigungen", "ok", f"mindestens {cfc['min']} je Trade · Kursdaten aktuell"))
-        if self.script_v and max(self.script_v.values()) < 215:
-            items.append(("script", "TradingView-Script", "off", "Neues Script 2.15 verfügbar: meldet gefilterte Setups und kann Orderflow-Signale senden. "
+        if self.script_v and max(self.script_v.values()) < 216:
+            items.append(("script", "TradingView-Script", "off", "Neues Script 2.16 verfügbar: meldet gefilterte Setups und kann Orderflow-Signale senden (auch von einem zweiten 1-Minuten-Chart). "
                                                                   "Einstellungen → TradingView → „Strategie-Script kopieren“, in TradingView ersetzen "
                                                                   "und den Alarm neu speichern"))
         ds = self.daystop()

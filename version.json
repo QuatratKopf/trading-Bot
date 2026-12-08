@@ -1,6 +1,6 @@
 {
-  "version": "3.41.1",
-  "file": "releases/FVG-Trader-3.41.1.cmd",
-  "sha256": "26bb689cbb1353cf958c8520b132244563653f29ebfde86a7ced5cba88d9de6a",
-  "notes": "Umstellen des TradingView-Charts (z. B. NAS100USD → NQ1!): alte Kerzen werden gesichert und ans neue Preisniveau angeglichen, offene Trades/Simulationen mitgenommen, zweite Kerzen-Quelle wird erkannt"
+  "version": "3.41.2",
+  "file": "releases/FVG-Trader-3.41.2.cmd",
+  "sha256": "c9b46025c26eb7b8c18e53ee10f75246a0477105de1a26ba3143a361ac4a26be",
+  "notes": "Orderflow auf 1 Minute: Script 2.16 mit Schalter „Nur Orderflow“ für einen zweiten Chart; Simulation verfolgt 1-Minuten-Signale minutengenau und ohne Wartezeit"
 }

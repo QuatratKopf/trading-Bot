@@ -2,7 +2,7 @@
 // Multi-Strategie Futures-Bot für NQ & ES (auch MNQ / MES)
 // Strategien: FVG, inverse FVG, Silver Bullet (FVG 10–11 NY), Opening Range Breakout, Liquidity Sweep (Vortag), VWAP-Reclaim
 // Verbindung zur FVG-Trader-App: Alert mit „Orderausführungen und alert()-Aufrufe“, Webhook = App-URL
-// Script-Version 2.15 (neu: Orderflow-Signale zum Testen – Absorption am HVN und Delta-Divergenz, nur auf NQ1!/MNQ1! sinnvoll)
+// Script-Version 2.16 (Orderflow-Signale zum Testen, Schalter „Nur Orderflow“ für einen zweiten 1-Minuten-Chart)
 // Chart: NQ1! oder ES1! (Futures) bzw. US100/NAS100 oder US500 (CFDs, z. B. für MT5), Timeframe 5m (empfohlen) oder 1m/3m
 // Auto-Trading: Alert auf diese Strategie, Nachricht = {{strategy.order.alert_message}}, Webhook-URL deines Brokers/Connectors
 //@version=6
@@ -73,7 +73,9 @@ customDates = input.string("",  "Eigene Sperrtage (JJJJMMTT, kommagetrennt)", gr
 
 grpVis = "⑥ Anzeige & Alerts"
 grpOF  = "⑦ Orderflow (Test)"
-useOF      = input.bool(false, "Orderflow-Signale senden (nur auf NQ1!/MNQ1! mit echtem Volumen sinnvoll)", group = grpOF)
+useOF0     = input.bool(false, "Orderflow-Signale senden (nur auf NQ1!/MNQ1! mit echtem Volumen sinnvoll)", group = grpOF)
+onlyOF     = input.bool(false, "Nur Orderflow (zweiter Chart, z. B. 1 Minute): FVG-Strategien, Kerzen-Daten und gefilterte Meldungen hier aus", group = grpOF)
+useOF      = useOF0 or onlyOF
 ofLtf      = input.timeframe("1", "Delta aus Unterkerzen von", group = grpOF)
 ofProfLen  = input.int(288, "Volumenprofil über … Kerzen (288 = 1 Tag bei 5m)", minval = 50, maxval = 1000, group = grpOF)
 ofBins     = input.int(60, "Volumenprofil-Stufen", minval = 20, maxval = 150, group = grpOF)
@@ -280,7 +282,7 @@ lossHit = maxDayLoss > 0 and dayPnl <= -maxDayLoss
 sym = whSymbol == "" ? syminfo.ticker : whSymbol
 jsonEntry(string action, int qty, float sl, float tp, string setup) =>
     '{"type":"entry","ticker":"' + sym + '","action":"' + action + '","setup":"' + setup + '","time":' + str.tostring(time) +
-     ',"quantity":' + str.tostring(qty) +
+     ',"tf":' + str.tostring(timeframe.in_seconds() * 1000) + ',"quantity":' + str.tostring(qty) +
      ',"price":' + str.tostring(close, format.mintick) +
      ',"stopLoss":{"type":"stop","stopPrice":' + str.tostring(sl, format.mintick) + '}' +
      ',"takeProfit":{"limitPrice":' + str.tostring(tp, format.mintick) + '}}'
@@ -294,7 +296,7 @@ var float tRisk = na
 var string tId  = ""
 var bool  beDone = false
 
-canTrade = inSess and not newsBlock and not lossHit and tradesToday < maxTradesDay and strategy.position_size == 0
+canTrade = inSess and not newsBlock and not lossHit and tradesToday < maxTradesDay and strategy.position_size == 0 and not onlyOF
 
 // ta-Funktionen global berechnen (nicht in if-Blöcken)
 bool  wasBelow = ta.highest(close - vw, vwapLook)[1] < 0
@@ -380,7 +382,7 @@ string fName   = ""
 string fReason = ""
 bool   fLong   = false
 float  fSL     = na
-if reportFilt and not sigOn and strategy.position_size == 0
+if reportFilt and not onlyOF and not sigOn and strategy.position_size == 0
     string sNow = inAsia ? "Asien" : inLondon ? "London" : inNyAm ? "NY Vormittag" : inNyLun ? "NY Mittag" : inNyPm ? "NY Nachmittag" : "keine Session"
     if zones.size() > 0
         for i = zones.size() - 1 to 0
@@ -543,7 +545,7 @@ ltf1 = timeframe.in_seconds() >= 60 ? "1" : timeframe.period   // nie höher als
 var string barBuf = ""
 var string m1Buf  = ""
 var int    nBuf   = 0
-if sendBars and barstate.isrealtime and barstate.isconfirmed
+if sendBars and not onlyOF and barstate.isrealtime and barstate.isconfirmed
     string m1s = ""
     int m1n = math.min(array.size(m1t), 120)
     if timeframe.in_seconds() >= 60 and m1n > 0
@@ -557,7 +559,7 @@ if sendBars and barstate.isrealtime and barstate.isconfirmed
     bool flush = sigOn or strategy.position_size != 0 or nBuf + 1 >= bundleN or hour(time_close, "America/New_York") == 17 or
          dayofweek(time_close, "America/New_York") == dayofweek.friday and hour(time_close, "America/New_York") >= 16
     if flush
-        alert('{"type":"bar","sv":215,"ticker":"' + sym + '","time":' + str.tostring(time) + ',"tf":' + str.tostring(timeframe.in_seconds() * 1000) +
+        alert('{"type":"bar","sv":216,"ticker":"' + sym + '","time":' + str.tostring(time) + ',"tf":' + str.tostring(timeframe.in_seconds() * 1000) +
              ',"open":' + str.tostring(open, format.mintick) + ',"high":' + str.tostring(high, format.mintick) +
              ',"low":' + str.tostring(low, format.mintick) + ',"close":' + str.tostring(close, format.mintick) +
              ',"bars":[' + barBuf + '],"m1":[' + m1Buf + (m1Buf != "" and m1s != "" ? "," : "") + m1s + ']}', alert.freq_once_per_bar_close)
