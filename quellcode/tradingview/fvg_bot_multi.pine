@@ -78,6 +78,7 @@ showDash    = input.bool(true,  "Dashboard anzeigen",                     group 
 dashPosStr  = input.string("Oben rechts", "Dashboard-Position", options = ["Oben rechts", "Oben links", "Unten rechts", "Unten links"], group = grpVis)
 whSymbol    = input.string("",  "Webhook-Symbol (leer = Chart-Symbol)",   group = grpVis)
 sendBars    = input.bool(true,  "Kerzen-Daten an die App senden (Paper-Trading & Lernmodul)", group = grpVis)
+reportFilt  = input.bool(true,  "Gefilterte Setups an die App melden (Session, News, Trend, Stop zu groß …)", group = grpVis)
 barBundle   = input.int(3,      "Ohne offenen Trade Kerzen bündeln (1 = jede Kerze einzeln)", minval = 1, maxval = 6, group = grpVis,
      tooltip = "Spart ngrok-Anfragen: Ohne offenen Trade gehen z. B. 3 Kerzen zusammen in einer Nachricht (alle 15 Min statt alle 5 Min). Im Trade wird jede Kerze sofort geschickt.")
 tickMode    = input.string("Sparsam", "Live-Kurs im Trade", options = ["Aus", "Sparsam", "Normal"], group = grpVis,
@@ -186,6 +187,7 @@ type Zone
     bool  inverse = false
     int   born
     bool  used = false
+    bool  seen = false
     box   bx
 
 var array<Zone> zones = array.new<Zone>()
@@ -357,6 +359,60 @@ if canTrade and not sigOn and useVWAP
         sigSL   := swingHi + buf
         sigName := "VWAP"
 
+// ── Gefilterte Setups: ein FVG-/Sweep-Setup ist da, wird aber durch einen Filter nicht gehandelt → nur melden ──
+var bool seenSwL = false
+var bool seenSwS = false
+if newDay
+    seenSwL := false
+    seenSwS := false
+string fName   = ""
+string fReason = ""
+bool   fLong   = false
+float  fSL     = na
+if reportFilt and not sigOn and strategy.position_size == 0
+    string sNow = inAsia ? "Asien" : inLondon ? "London" : inNyAm ? "NY Vormittag" : inNyLun ? "NY Mittag" : inNyPm ? "NY Nachmittag" : "keine Session"
+    if zones.size() > 0
+        for i = zones.size() - 1 to 0
+            Zone z = zones.get(i)
+            bool allowedF = z.inverse ? useIFVG : (useFVG or (useSB and inSB))
+            if fName == "" and allowedF and not z.used and not z.seen and z.born < bar_index
+                float midF = math.avg(z.top, z.bottom)
+                bool rl = z.dir == 1  and low  <= z.top    and close > z.bottom and (not needConfirm or (close > open and close >= midF))
+                bool rs = z.dir == -1 and high >= z.bottom and close < z.top    and (not needConfirm or (close < open and close <= midF))
+                if rl or rs
+                    float slF = rl ? math.min(z.bottom, low) - buf : math.max(z.top, high) + buf
+                    float rk  = math.abs(close - slF)
+                    string why = not inSess ? "außerhalb der Handelszeiten (" + sNow + ")" : newsBlock ? "News-Sperre (" + newsReason + ")" :
+                         lossHit ? "Tagesverlust-Limit erreicht" : tradesToday >= maxTradesDay ? "max. Trades pro Tag erreicht" :
+                         (rl and not biasL) or (rs and not biasS) ? "gegen den HTF-Trend" :
+                         rk > maxRisk ? "Stop zu groß (" + str.tostring(rk / atr, "#.#") + " × ATR, max. " + str.tostring(maxRiskAtr) + ")" :
+                         rk < minRisk ? "Stop zu klein" : ""
+                    if why != ""
+                        fName   := (z.inverse ? "iFVG" : (useSB and inSB) ? "Silver Bullet" : "FVG") + (rl ? " Long" : " Short")
+                        fReason := why
+                        fLong   := rl
+                        fSL     := slF
+                        z.seen  := true
+    if fName == "" and useSweep and not na(pdh)
+        bool swl = not doneSwL and not seenSwL and low < pdl and close > pdl and close > open
+        bool sws = not doneSwS and not seenSwS and high > pdh and close < pdh and close < open
+        if swl or sws
+            string why = not inSess ? "außerhalb der Handelszeiten (" + sNow + ")" : newsBlock ? "News-Sperre (" + newsReason + ")" :
+                 lossHit ? "Tagesverlust-Limit erreicht" : tradesToday >= maxTradesDay ? "max. Trades pro Tag erreicht" :
+                 (swl and not biasL) or (sws and not biasS) ? "gegen den HTF-Trend" : ""
+            if why != ""
+                fName   := "Sweep" + (swl ? " Long" : " Short")
+                fReason := why
+                fLong   := swl
+                fSL     := swl ? low - buf : high + buf
+                if swl
+                    seenSwL := true
+                else
+                    seenSwS := true
+if fName != "" and barstate.isrealtime and barstate.isconfirmed
+    alert('{"type":"filtered","ticker":"' + sym + '","action":"' + (fLong ? "buy" : "sell") + '","setup":"' + fName + '","time":' + str.tostring(time) +
+         ',"price":' + str.tostring(close, format.mintick) + ',"stopLoss":' + str.tostring(fSL, format.mintick) + ',"reason":"' + fReason + '"}', alert.freq_once_per_bar_close)
+
 if sigOn and barstate.isconfirmed
     float risk = math.abs(close - sigSL)
     if risk >= minRisk and risk <= maxRisk
@@ -415,7 +471,7 @@ if sendBars and barstate.isrealtime and barstate.isconfirmed
     bool flush = sigOn or strategy.position_size != 0 or nBuf + 1 >= bundleN or hour(time_close, "America/New_York") == 17 or
          dayofweek(time_close, "America/New_York") == dayofweek.friday and hour(time_close, "America/New_York") >= 16
     if flush
-        alert('{"type":"bar","sv":213,"ticker":"' + sym + '","time":' + str.tostring(time) + ',"tf":' + str.tostring(timeframe.in_seconds() * 1000) +
+        alert('{"type":"bar","sv":214,"ticker":"' + sym + '","time":' + str.tostring(time) + ',"tf":' + str.tostring(timeframe.in_seconds() * 1000) +
              ',"open":' + str.tostring(open, format.mintick) + ',"high":' + str.tostring(high, format.mintick) +
              ',"low":' + str.tostring(low, format.mintick) + ',"close":' + str.tostring(close, format.mintick) +
              ',"bars":[' + barBuf + '],"m1":[' + m1Buf + (m1Buf != "" and m1s != "" ? "," : "") + m1s + ']}', alert.freq_once_per_bar_close)

@@ -636,6 +636,7 @@ class Engine:
         self._pm_busy = False
         self._ratr_cache, self._smart_pos_cache = {}, {}
         self._conf_cache, self._conf_now, self._late, self.script_v = {}, {}, [], {}
+        self._filt_seen = set()
         self._bias, self._bias_st = {}, {}
         self._seen_sig, self._seen_bar, self._dups = {}, {}, {}
         self.disc, self.disc_state, self._disc_sent, self.last_bundle = None, {"busy": False}, set(), 1
@@ -1039,6 +1040,8 @@ class Engine:
                 return self._on_bar(payload)
             if kind == "tick":
                 return self._on_tick(payload)
+            if kind == "filtered":
+                return self._on_filtered(payload)
             if kind == "exit" or action in ("exit", "close", "flat"):
                 return self._on_exit(payload)
             if action in ("buy", "sell", "long", "short"):
@@ -1046,6 +1049,27 @@ class Engine:
                 is_test = str(payload.get("test") or "").lower() in ("1", "true", "ja", "yes")
                 return self._on_entry(payload, is_test=is_test)
             raise ValueError("Unbekannte Nachricht: 'action' muss buy, sell oder exit sein")
+
+    def _on_filtered(self, p):
+        """Setup, das schon in TradingView durch einen Filter (Session, News, Trend, Stop zu groß …) aussortiert wurde.
+        Wird nur angezeigt (Chart und Entscheidungen), nie gehandelt und nicht fürs Lernen gezählt."""
+        root = self._root(p.get("ticker"))
+        fam = family(root)
+        side = "long" if str(p.get("action") or "").lower() in ("buy", "long") else "short"
+        price, sl = self._num(p.get("price")), self._num(p.get("stopLoss"))
+        bt = self._num(p.get("time"))
+        why = str(p.get("reason") or "Filter in TradingView")[:160]
+        setup = str(p.get("setup") or "Setup")[:40]
+        key = (fam, setup, bt)
+        if key in self._filt_seen:
+            return {"ok": True, "status": "doppelt"}
+        self._filt_seen.add(key)
+        self.db.add_signal({"id": uuid.uuid4().hex[:10], "ts": time.time(), "ticker": str(p.get("ticker") or "")[:20], "root": root,
+                            "side": side, "setup": setup, "entry": price, "sl": sl, "tp": None, "qty": 0, "risk_usd": None,
+                            "flags": [], "status": "gefiltert", "reason": "In TradingView gefiltert: " + why,
+                            "is_test": 0, "raw": json.dumps(p)[:2000], "bar_time": bt, "confs": ""})
+        self.db.log(f"Setup {setup} {fam} in TradingView gefiltert: {why}")
+        return {"ok": True, "status": "gefiltert"}
 
     @staticmethod
     def _root(ticker):
@@ -5885,7 +5909,8 @@ class Engine:
         closed = [self._real(p, sel) for p in self._bot_closed(start) if self._acc_ok(p, sel)]
         rs = [x for x in (self._r_of(p) for p in closed) if x is not None]
         opens = [p for p in self.db.open_positions() if p["broker"] == self.broker.name and self._acc_ok(p, sel)]
-        sigs = [s for s in self.db.rows("SELECT status, reason, is_test FROM signals WHERE ts>=?", (start,)) if not s["is_test"]]
+        sigs = [s for s in self.db.rows("SELECT status, reason, is_test FROM signals WHERE ts>=?", (start,))
+                if not s["is_test"] and s["status"] != "gefiltert"]   # in TradingView gefilterte zählen nicht als Signal
         blocked = {}
         for s in sigs:
             if s["status"] == "blockiert":
@@ -6084,6 +6109,10 @@ class Engine:
                                                                "10 Minuten später an. Neues Script einspielen (Einstellungen → TradingView), dann sind die Bestätigungen aktuell"))
             else:
                 items.append(("conf", "Bestätigungen", "ok", f"mindestens {cfc['min']} je Trade · Kursdaten aktuell"))
+        if self.script_v and max(self.script_v.values()) < 214:
+            items.append(("script", "TradingView-Script", "off", "Neues Script 2.14 verfügbar: meldet auch Setups, die schon in TradingView gefiltert "
+                                                                  "werden (Session, News, Trend, Stop zu groß). Einstellungen → TradingView → "
+                                                                  "„Strategie-Script kopieren“ und in TradingView ersetzen"))
         ds = self.daystop()
         if ds["hit"]:
             items.append(("daystop", "Tages-Stopp", "warn", ds["text"]))
@@ -6116,7 +6145,8 @@ class Engine:
                 x["w"] += p["pnl"] > 0
                 x["pnl"] = round(x["pnl"] + p["pnl"], 2)
                 x["r"] = round(x["r"] + (r or 0), 2)
-        sigs = [s for s in self.db.rows("SELECT id, status, reason, setup, is_test FROM signals WHERE ts>=? AND ts<?", (a, b)) if not s["is_test"]]
+        sigs = [s for s in self.db.rows("SELECT id, status, reason, setup, is_test FROM signals WHERE ts>=? AND ts<?", (a, b))
+                if not s["is_test"] and s["status"] != "gefiltert"]
         shr = {x["signal_id"]: x["r"] for x in self.db.rows("SELECT signal_id, r FROM shadow WHERE opened>=? AND opened<? AND r IS NOT NULL", (a, b))}
         blocked = {}
         for s in sigs:

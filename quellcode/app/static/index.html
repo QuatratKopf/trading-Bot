@@ -1657,7 +1657,7 @@ function tlItems(items, withDate) {
     if (s.status === "blockiert" && /Bestätigungen \(/.test(s.reason || "")) what = esc((s.reason || "").replace(/\s*\([^)]*\)\s*–/, " –"));
     return `<div class="tl-i ${kind} tl-go" data-sig="${esc(s.id)}" data-ts="${s.ts}" data-root="${esc(s.root || "")}" role="button" tabindex="0" title="Im Chart ansehen"><time class="mono">${withDate ? dtm(s.ts) : tm(s.ts)}</time><span class="tl-d"></span>
       <div class="tl-c"><div class="tl-h"><b class="side ${s.side}" style="font-size:12px">${s.side === "long" ? "L" : "S"}</b> ${esc(s.root)} <span class="chip">${esc(s.setup)}</span>
-        <span class="chip ${chip[s.status] ?? "mute"}">${s.status === "blockiert" && s.cat ? "nicht genommen · " + esc(s.cat) : esc(s.status)}</span>${s.is_test ? ' <span class="chip mute">Test</span>' : ""} ${confChips(s.confs)}</div>
+        <span class="chip ${chip[s.status] ?? "mute"}">${s.status === "blockiert" && s.cat ? "nicht genommen · " + esc(s.cat) : s.status === "gefiltert" ? "in TradingView gefiltert" : esc(s.status)}</span>${s.is_test ? ' <span class="chip mute">Test</span>' : ""} ${confChips(s.confs)}</div>
         <div class="tl-w">${what}${flags.length ? `<span class="hint"> · ${esc(flags.join(" · "))}</span>` : ""}</div></div>
       <div class="tl-o">${out}</div></div>`;
   }).join("");

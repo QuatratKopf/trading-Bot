@@ -1,6 +1,6 @@
 {
-  "version": "3.39.2",
-  "file": "releases/FVG-Trader-3.39.2.cmd",
-  "sha256": "4b453b761748c077facf0478ee7115342ae2c591c577bb57da25733e6fe996c1",
-  "notes": "Chart: springt bei offenem Trade nicht mehr hin und her (live angehängte Kerzen bleiben beim Neuladen erhalten)"
+  "version": "3.40.0",
+  "file": "releases/FVG-Trader-3.40.0.cmd",
+  "sha256": "6ff236b3ede632d4f4e80124bc891f0cee3ea7d8a38c60c436f17e899af3a5e2",
+  "notes": "Gefilterte Setups: TradingView-Script 2.14 meldet Setups, die es selbst aussortiert (Session, News, Trend, Stop zu groß …) – sichtbar in Entscheidungen und Chart, wird nie gehandelt"
 }
