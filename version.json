@@ -1,6 +1,6 @@
 {
-  "version": "3.41.2",
-  "file": "releases/FVG-Trader-3.41.2.cmd",
-  "sha256": "c9b46025c26eb7b8c18e53ee10f75246a0477105de1a26ba3143a361ac4a26be",
-  "notes": "Orderflow auf 1 Minute: Script 2.16 mit Schalter „Nur Orderflow“ für einen zweiten Chart; Simulation verfolgt 1-Minuten-Signale minutengenau und ohne Wartezeit"
+  "version": "3.42.0",
+  "file": "releases/FVG-Trader-3.42.0.cmd",
+  "sha256": "693fa3c4cbbcd974c476273463296256a2ce2ab0b04ca9e663db0a53fe5a82b9",
+  "notes": "Stop-Check (Statistik): alle bisherigen Signale mit weiteren Stops nachgespielt – zeigt, wie oft erst ausgestoppt und dann Richtung Ziel; neue Einstellung „Stop weiter weg“ (+25/50/100 %, Ziel bleibt, Lots kleiner)"
 }

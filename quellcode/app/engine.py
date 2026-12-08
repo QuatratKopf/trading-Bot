@@ -153,6 +153,7 @@ DEFAULT_CONFIG = {
     "auto_update": False,      # neue Versionen selbst installieren (nur ohne offenen Trade)
     "manual_trade": False,     # „Trade von Hand“ im Cockpit (Einstellungen → standardmäßig aus)
     "strategies": {"fvg": "echt", "orderflow": "sim"},   # je Strategie: echt handeln, nur simulieren oder aus
+    "stop_mult": 1.0,          # Stop weiter weg als im Signal (× Abstand); Ziel bleibt, Lots werden kleiner (gleiches $-Risiko)
     "update_url": DEFAULT_UPDATE_URL,   # Adresse der version.json für Updates      # zuletzt in TradingView eingetragene Webhook-Adresse
     "webhook_token": "",
     "follow_tv_exits": True,
@@ -864,6 +865,10 @@ class Engine:
         c["view_accounts"] = [str(x) for x in (c.get("view_accounts") or []) if str(x).isdigit()][:20]
         c["local_no_pw"] = bool(c.get("local_no_pw", True))
         c["manual_trade"] = bool(c.get("manual_trade"))
+        try:
+            c["stop_mult"] = min(3.0, max(1.0, float(c.get("stop_mult") or 1.0)))
+        except (TypeError, ValueError):
+            c["stop_mult"] = 1.0
         st = c.get("strategies") or {}
         c["strategies"] = {k: (st.get(k) if st.get(k) in ("echt", "sim", "aus") else dflt)
                            for k, dflt in (("fvg", "echt"), ("orderflow", "sim"))}
@@ -1473,6 +1478,14 @@ class Engine:
 
         sl, tp, flags = self._safe_stop(fam, side, price, self._num(p.get("stopLoss") or p.get("sl")),
                                          self._num(p.get("takeProfit") or p.get("tp")))
+        sm = float(self.cfg.get("stop_mult") or 1.0)
+        if sm > 1.0 and not is_test:
+            # Stop-Check: Stop weiter weg (gegen Stop-Hunts), Ziel bleibt, die Größe passt sich über das $-Risiko an
+            d_ = 1 if side == "long" else -1
+            dist = abs(price - sl) * sm
+            mx = float(self.cfg["safe_stop"][fam]["max"])
+            sl = round_tick(price - d_ * min(dist, mx), INSTR[fam]["tick"])
+            flags = flags + [f"Stop × {sm:g}".replace(".", ",") + (" (Safe-Stop-Maximum)" if dist > mx else "")]
         # Strategie (FVG oder Orderflow): je nach Einstellung echt handeln, nur simulieren oder ignorieren
         strat = self.strat_of(base["setup"])
         mode = (self.cfg.get("strategies") or {}).get(strat, "echt")
@@ -2568,6 +2581,61 @@ class Engine:
                 d = 1 if long_ else -1
                 self.db.update_sim(x["id"], status="geschlossen", closed=time.time(), exit=hit[0],
                                    r=round((hit[0] - x["entry"]) * d / risk, 3), reason=hit[1])
+
+    STOP_VARS = [("Signal-Stop", 1.0), ("Stop +25 %", 1.25), ("Stop +50 %", 1.5), ("Stop doppelt", 2.0)]
+
+    def stop_study(self, days=90):
+        """Stop-Check: alle bisherigen Signale (genommen oder nicht) mit weiteren Stops nachspielen – auf den gespeicherten
+        1-Minuten-Kerzen bis Sessionende. Ziel bleibt gleich, Ergebnis in R des jeweiligen Stops (= gleiches $-Risiko)."""
+        since = time.time() - days * 86400
+        rows = self.db.rows("SELECT id, setup, fam, side, entry, sl, tp, bar_time, opened FROM shadow WHERE opened>=? AND bar_time IS NOT NULL "
+                            "AND tp IS NOT NULL ORDER BY opened DESC LIMIT 400", (since,))
+        res = {name: [] for name, _ in self.STOP_VARS}
+        hunted, used = 0, 0
+        for x in rows:
+            fam = x["fam"]
+            tf = self.chart_tf.get(fam) or 300000
+            start = x["bar_time"] + tf
+            end = self._ny_epoch(self._session_end(x)) * 1000
+            if end <= start:
+                continue
+            bars = self.db.read("SELECT t, o, h, l, c FROM bars1 WHERE fam=? AND t>=? AND t<? ORDER BY t", (fam, start, end))
+            if len(bars) < 5:
+                continue
+            used += 1
+            d = 1 if x["side"] == "long" else -1
+            base = abs(x["entry"] - x["sl"]) or 1e-9
+            out = {}
+            for name, m in self.STOP_VARS:
+                risk = base * m
+                stop = x["entry"] - d * risk
+                r = None
+                for _, o, h, l, c in bars:
+                    if (l <= stop) if d > 0 else (h >= stop):
+                        r = -1.0
+                        break
+                    if (h >= x["tp"]) if d > 0 else (l <= x["tp"]):
+                        r = (x["tp"] - x["entry"]) * d / risk
+                        break
+                if r is None:
+                    r = (bars[-1][4] - x["entry"]) * d / risk   # Sessionende
+                out[name] = r
+            for name in out:
+                res[name].append((out[name], out["Signal-Stop"]))
+            if out["Signal-Stop"] <= -1.0 and any(out[n] > 0 for n, _ in self.STOP_VARS[1:]):
+                hunted += 1   # erst ausgestoppt, mit weiterem Stop wäre es ins Plus gelaufen
+        stats = []
+        for name, m in self.STOP_VARS:
+            pairs = res[name]
+            n = len(pairs)
+            rs = [p[0] for p in pairs]
+            diffs = [p[0] - p[1] for p in pairs]
+            md = sum(diffs) / n if n else 0.0
+            sd = (sum((v - md) ** 2 for v in diffs) / (n - 1)) ** 0.5 if n > 1 else 0.0
+            stats.append({"name": name, "mult": m, "n": n, "wr": round(sum(1 for r in rs if r > 0) / n * 100, 1) if n else None,
+                          "avg": round(sum(rs) / n, 3) if n else None, "sum": round(sum(rs), 2) if n else 0.0,
+                          "diff": round(md, 3), "z": round(md / (sd / n ** 0.5), 2) if n > 1 and sd > 0 else 0.0})
+        return {"n": used, "hunted": hunted, "days": days, "vars": stats, "current": float(self.cfg.get("stop_mult") or 1.0)}
 
     def sim_view(self):
         """Simulierte Trades je Strategie: Anzahl, Treffer, Ø R, Summe R und die letzten Trades."""

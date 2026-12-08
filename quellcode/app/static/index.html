@@ -3495,7 +3495,7 @@ try { STAB = localStorage.getItem("fvg-stab") || "uebersicht"; } catch (e) {}
 function stats() {
   if (!$("#stWrap")) {
     $("#main").innerHTML = `<div id="stWrap" style="display:contents">
-      <div class="subtabs" role="tablist">${[["uebersicht", "Übersicht"], ["sim", "Simulation"], ["woche", "Wochenbericht"], ["vergleich", "Bot vs. Backtest"], ["edge", "Edge-Check"], ["muster", "Session-Muster"]].map(([k, l]) =>
+      <div class="subtabs" role="tablist">${[["uebersicht", "Übersicht"], ["stopcheck", "Stop-Check"], ["sim", "Simulation"], ["woche", "Wochenbericht"], ["vergleich", "Bot vs. Backtest"], ["edge", "Edge-Check"], ["muster", "Session-Muster"]].map(([k, l]) =>
         `<button type="button" role="tab" data-st="${k}" aria-selected="${STAB === k}">${l}</button>`).join("")}</div>
       <div id="stBody" style="display:contents"></div></div>`;
     document.querySelectorAll("[data-st]").forEach(b => b.onclick = () => { STAB = b.dataset.st; animOpen(); try { localStorage.setItem("fvg-stab", STAB); } catch (e) {}
@@ -3503,10 +3503,40 @@ function stats() {
   }
   if (STAB === "edge") return edgeView();
   if (STAB === "sim") return simView();
+  if (STAB === "stopcheck") return stopCheckView();
   if (STAB === "muster") return musterView();
   if (STAB === "woche") return weekView();
   if (STAB === "vergleich") return compareView();
   statsOverview();
+}
+// Stop-Check: bisherige Signale mit weiteren Stops nachgespielt (Ziel gleich, Ergebnis in R = gleiches $-Risiko)
+async function stopCheckView() {
+  $("#stBody").innerHTML = '<section class="panel"><p class="hint">Rechne alle bisherigen Signale nach …</p></section>';
+  let v; try { v = await api("/api/stopcheck"); } catch (e) { $("#stBody").innerHTML = `<section class="panel"><p class="hint">${esc(e.message)}</p></section>`; return; }
+  if (TAB !== "stats" || STAB !== "stopcheck") return;
+  const R = x => x == null ? "–" : (x > 0 ? "+" : "") + num2(x) + " R", base = v.vars[0];
+  const best = v.vars.slice(1).filter(x => x.n >= 30 && x.diff >= 0.1 && x.z >= 2).sort((a, b) => b.diff - a.diff)[0];
+  const verdict = v.n < 30 ? `<p class="cp-warn" style="margin:10px 0 0">Erst ${v.n} Signale mit 1-Minuten-Kerzen – ab etwa 30 wird das Ergebnis halbwegs aussagekräftig.</p>`
+    : best ? `<p style="margin:10px 0 0"><span class="chip good">deutlich besser</span> <b>${esc(best.name)}</b> hätte im Schnitt ${R(best.diff)} mehr pro Trade gebracht (über ${best.n} Signale, statistisch deutlich).</p>`
+    : `<p style="margin:10px 0 0"><span class="chip mute">kein klarer Vorteil</span> Ein weiterer Stop hätte bisher nicht deutlich mehr gebracht als der Stop aus dem Signal.</p>`;
+  $("#stBody").innerHTML = `<section class="panel"><h2>Stop-Check</h2>
+    <p class="hint" style="margin:4px 0 0;line-height:1.6">Alle Signale der letzten ${v.days} Tage (genommen oder nicht) mit weiteren Stops nachgespielt – auf den 1-Minuten-Kerzen bis Sessionende. <b>Das Ziel bleibt gleich.</b>
+      Ergebnis in R des jeweiligen Stops, also bei <b>gleichem $-Risiko</b> (weiterer Stop = weniger Lots). Ohne Spread und Gebühren.</p>
+    <div class="kpis" style="margin-top:12px">${[["Signale nachgespielt", v.n, ""], ["Erst ausgestoppt, dann Richtung Ziel", v.hunted + (v.n ? ` (${Math.round(v.hunted / v.n * 100)} %)` : ""), ""], ["Aktuell eingestellt", v.current > 1 ? "Stop × " + String(v.current).replace(".", ",") : "Stop wie im Signal", ""]]
+      .map(([l, val, c]) => `<div class="kpi"><span class="l">${l}</span><span class="v ${c}">${val}</span></div>`).join("")}</div>
+    <div class="scroll" style="margin-top:12px"><table class="cf-t"><thead><tr><th class="t">Stop</th><th>Treffer</th><th>Ø je Trade</th><th>Summe</th><th>gegenüber Signal-Stop</th><th class="t"></th></tr></thead><tbody>${v.vars.map(x =>
+      `<tr><td class="t">${esc(x.name)}</td><td>${pct(x.wr)}</td><td class="mono ${cls(x.avg)}">${R(x.avg)}</td><td class="mono ${cls(x.sum)}">${R(x.sum)}</td>
+        <td class="mono ${x.mult === 1 ? "" : cls(x.diff)}">${x.mult === 1 ? "–" : R(x.diff) + (x.n > 1 ? ` <span class="hint">(z ${num2(x.z)})</span>` : "")}</td>
+        <td class="t">${x.mult === 1 ? "" : `<button class="btn sm" data-smu="${x.mult}" ${v.current === x.mult ? "disabled" : ""}>${v.current === x.mult ? "eingestellt" : "übernehmen"}</button>`}</td></tr>`).join("")}</tbody></table></div>
+    ${verdict}
+    ${v.current > 1 ? `<p style="margin:10px 0 0"><button class="btn" data-smu="1">Zurück auf Stop wie im Signal</button></p>` : ""}
+    <p class="hint" style="margin:10px 0 0">„z“ zeigt, wie sicher der Unterschied ist: ab etwa 2 ist er kaum noch Zufall. Übernehmen kannst du jede Stufe, empfohlen wird sie erst bei „deutlich besser“. Ändern lässt sich das auch unter Einstellungen → Risiko &amp; Schutz.</p></section>`;
+  document.querySelectorAll("[data-smu]").forEach(b => b.onclick = async () => {
+    const m = parseFloat(b.dataset.smu);
+    if (m > 1 && !best && !confirm("Diese Stufe ist bisher nicht nachweislich besser. Trotzdem übernehmen?")) return;
+    await act(() => api("/api/config", {stop_mult: m}), m > 1 ? `Stop ab jetzt × ${String(m).replace(".", ",")} (Ziel bleibt, Lots kleiner)` : "Stop wieder wie im Signal");
+    stopCheckView();
+  });
 }
 // Simulierte Trades je Strategie (nur in der App verfolgt, nie an MT5 geschickt)
 async function simView() {
@@ -4618,6 +4648,8 @@ function settings() {
     ${field("nqd", "Standard-Stop NQ (Punkte)", ss.NQ.default, {attrs: {step: 0.25, min: 1}})}
     ${field("esd", "Standard-Stop ES (Punkte)", ss.ES.default, {attrs: {step: 0.25, min: 0.25}})}
     ${field("rr", "Standard-Ziel (R)", ss.default_rr, {attrs: {step: 0.25, min: 0.5}, help: "Wenn das Signal kein Ziel mitschickt"})}
+    ${field("smu", "Stop weiter weg als im Signal", String(c.stop_mult || 1), {select: [["1", "Nein – Stop wie im Signal"], ["1.25", "+25 % Abstand"], ["1.5", "+50 % Abstand"], ["2", "Doppelter Abstand"]],
+      help: "Gegen Stop-Hunts: Das Ziel bleibt, die Lots werden kleiner (gleiches $-Risiko). Ob es sich lohnt, zeigt Statistik → Stop-Check."})}
     ${field("mdl", "Tagesverlust-Limit ($)", r.max_daily_loss, {attrs: {min: 0, step: 50}, help: c.broker === "mt5" ? "Gilt pro MT5-Konto mit dem echten Ergebnis aus MT5: nur das betroffene Konto hört für heute auf. Ein eigener Wert auf der Konto-Karte hat Vorrang. 0 = aus" : "Danach nimmt der Bot heute keine neuen Trades mehr. 0 = aus"})}
     ${field("mtd", "Max. Trades pro Tag", r.max_trades_day, {attrs: {min: 1, step: 1}})}
     ${field("mo", "Max. gleichzeitige Positionen", r.max_open, {attrs: {min: 1, step: 1}, help: "So viele Trades dürfen gleichzeitig offen sein, auch mehrere in dieselbe Richtung. Derselbe Trade wird nie doppelt genommen. Das Risiko der Positionen addiert sich."})}
@@ -4783,6 +4815,7 @@ function settings() {
     const patch = {
       sizing: {mode, fixed_qty: v("fq"), risk_usd: num("ru"), risk_pct: num("rp"), contract_type: v("ct"), max_qty: v("mq")},
       safe_stop: {NQ: {default: num("nqd"), min: num("nqmin"), max: num("nqmax")}, ES: {default: num("esd"), min: num("esmin"), max: num("esmax")}, default_rr: num("rr")},
+      stop_mult: parseFloat(v("smu") || "1"),
       risk: {max_daily_loss: num("mdl"), daily_profit_stop: num("dps") ?? 0, daily_stop_close: v("dsc"), max_trades_day: parseInt(v("mtd")), max_open: parseInt(v("mo")), enforce_session: v("es"), all_day: v("ad"), flat_at_session_end: v("fe"),
         sessions: Object.fromEntries([...document.querySelectorAll("[data-sess]")].map(x => [x.dataset.sess, x.checked]))},
       auto_update: v("au"), manual_trade: v("mtOn"), strategies: {fvg: v("stFvg"), orderflow: v("stOf")},

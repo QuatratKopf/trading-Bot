@@ -1484,6 +1484,11 @@ def calendar_clear(h):
     h._send(200, engine.calendar_clear(restore=bool(b.get("restore")), everything=bool(b.get("all"))))
 
 
+@route("GET", r"/api/stopcheck")
+def stopcheck_get(h):
+    h._send(200, engine.stop_study())
+
+
 @route("GET", r"/api/sim")
 def sim_get(h):
     h._send(200, engine.sim_view())
