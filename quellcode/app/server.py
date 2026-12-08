@@ -1484,6 +1484,11 @@ def calendar_clear(h):
     h._send(200, engine.calendar_clear(restore=bool(b.get("restore")), everything=bool(b.get("all"))))
 
 
+@route("GET", r"/api/sim")
+def sim_get(h):
+    h._send(200, engine.sim_view())
+
+
 @route("GET", r"/api/confluence")
 def confluence_get(h):
     h._send(200, engine.confluence_view())

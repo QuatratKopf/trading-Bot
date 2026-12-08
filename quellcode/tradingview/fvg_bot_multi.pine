@@ -2,7 +2,7 @@
 // Multi-Strategie Futures-Bot für NQ & ES (auch MNQ / MES)
 // Strategien: FVG, inverse FVG, Silver Bullet (FVG 10–11 NY), Opening Range Breakout, Liquidity Sweep (Vortag), VWAP-Reclaim
 // Verbindung zur FVG-Trader-App: Alert mit „Orderausführungen und alert()-Aufrufe“, Webhook = App-URL
-// Script-Version 2.13 (Tick-Einstellungen gelten auf CFD-Charts wie US100/NAS100 genauso wie auf NQ: mindestens 0,25 Punkte pro Tick)
+// Script-Version 2.15 (neu: Orderflow-Signale zum Testen – Absorption am HVN und Delta-Divergenz, nur auf NQ1!/MNQ1! sinnvoll)
 // Chart: NQ1! oder ES1! (Futures) bzw. US100/NAS100 oder US500 (CFDs, z. B. für MT5), Timeframe 5m (empfohlen) oder 1m/3m
 // Auto-Trading: Alert auf diese Strategie, Nachricht = {{strategy.order.alert_message}}, Webhook-URL deines Brokers/Connectors
 //@version=6
@@ -10,7 +10,7 @@ strategy("FVG Bot · Multi-Strategie [NQ·ES]", shorttitle = "FVG Bot", overlay 
      initial_capital = 50000, default_qty_type = strategy.fixed, default_qty_value = 1,
      commission_type = strategy.commission.cash_per_contract, commission_value = 2.25,
      slippage = 1, pyramiding = 0, max_boxes_count = 400, max_labels_count = 100,
-     calc_on_every_tick = true, process_orders_on_close = false, margin_long = 0, margin_short = 0)
+     calc_on_every_tick = true, process_orders_on_close = false, margin_long = 0, margin_short = 0, max_bars_back = 1000)
 // margin_long/short = 0: Futures brauchen nur eine kleine Sicherheitsleistung. Mit TradingViews Standard (100 % des Kontraktwerts)
 // würde z. B. 1 MNQ bei 28.000 Punkten (56.000 $) bei 50.000 $ Startkapital abgelehnt und es gäbe weder Trades noch Signale.
 // calc_on_every_tick: nur für den Live-Kurs an die App. Alle Handelsentscheidungen fallen weiter erst zum Kerzenschluss (barstate.isconfirmed).
@@ -72,6 +72,17 @@ block10     = input.bool(true,  "10:00-Daten sperren (09:50–10:10 NY)",   grou
 customDates = input.string("",  "Eigene Sperrtage (JJJJMMTT, kommagetrennt)", group = grpNews)
 
 grpVis = "⑥ Anzeige & Alerts"
+grpOF  = "⑦ Orderflow (Test)"
+useOF      = input.bool(false, "Orderflow-Signale senden (nur auf NQ1!/MNQ1! mit echtem Volumen sinnvoll)", group = grpOF)
+ofLtf      = input.timeframe("1", "Delta aus Unterkerzen von", group = grpOF)
+ofProfLen  = input.int(288, "Volumenprofil über … Kerzen (288 = 1 Tag bei 5m)", minval = 50, maxval = 1000, group = grpOF)
+ofBins     = input.int(60, "Volumenprofil-Stufen", minval = 20, maxval = 150, group = grpOF)
+ofHvnMult  = input.float(1.4, "HVN: Volumen ≥ × Durchschnitt der Stufen", minval = 1.0, step = 0.1, group = grpOF)
+ofVolMult  = input.float(1.5, "Absorption: Kerzen-Volumen ≥ × Durchschnitt (20)", minval = 1.0, step = 0.1, group = grpOF)
+ofDeltaMin = input.float(0.25, "Absorption: Gegen-Delta ≥ Anteil vom Volumen", minval = 0.05, maxval = 0.9, step = 0.05, group = grpOF)
+ofDivLen   = input.int(20, "Delta-Divergenz: neues Hoch/Tief der letzten … Kerzen", minval = 5, group = grpOF)
+ofRR       = input.float(2.0, "Orderflow-Ziel (R-Vielfaches)", minval = 0.5, step = 0.25, group = grpOF)
+ofGap      = input.int(3, "Mindestabstand zwischen Orderflow-Signalen (Kerzen)", minval = 1, group = grpOF)
 showZones   = input.bool(true,  "Zonen zeichnen",                         group = grpVis)
 showEma     = input.bool(true,  "Bias-EMA zeichnen",                      group = grpVis)
 showDash    = input.bool(true,  "Dashboard anzeigen",                     group = grpVis)
@@ -413,6 +424,81 @@ if fName != "" and barstate.isrealtime and barstate.isconfirmed
     alert('{"type":"filtered","ticker":"' + sym + '","action":"' + (fLong ? "buy" : "sell") + '","setup":"' + fName + '","time":' + str.tostring(time) +
          ',"price":' + str.tostring(close, format.mintick) + ',"stopLoss":' + str.tostring(fSL, format.mintick) + ',"reason":"' + fReason + '"}', alert.freq_once_per_bar_close)
 
+// ───────────────────────── Orderflow (Test) ─────────────────────────
+// Delta je Kerze aus den Unterkerzen (Kauf- minus Verkaufsvolumen, angenähert über die Richtung jeder 1-Minuten-Kerze),
+// kumuliertes Delta je Handelstag und ein selbst berechnetes Volumenprofil (HVN = Preisstufen mit viel Volumen).
+// Signale gehen als eigene Nachricht an die App (Setup „OF …“) und laufen nicht über die Strategie-Positionen.
+[ofUpA, ofDnA] = request.security_lower_tf(syminfo.tickerid, ofLtf, [close > open ? volume : close < open ? 0.0 : volume * 0.5, close < open ? volume : close > open ? 0.0 : volume * 0.5])
+float ofDelta = useOF and ofUpA.size() > 0 ? ofUpA.sum() - ofDnA.sum() : 0.0
+var float ofCvd = 0.0
+if newDay
+    ofCvd := 0.0
+ofCvd += ofDelta
+float ofVolAvg = ta.sma(volume, 20)
+int   ofLoOff  = ta.lowestbars(low, ofDivLen)
+int   ofHiOff  = ta.highestbars(high, ofDivLen)
+float ofPHi    = ta.highest(high, ofProfLen)
+float ofPLo    = ta.lowest(low, ofProfLen)
+// kumuliertes Delta beim vorigen Tief/Hoch (vor dieser Kerze)
+float ofCvdPrevLo = nz(ofCvd[1 - nz(ofLoOff[1])])
+float ofCvdPrevHi = nz(ofCvd[1 - nz(ofHiOff[1])])
+var int ofLast = -1000
+bool  ofL = false
+bool  ofS = false
+float ofSL = na
+string ofName = ""
+if useOF and barstate.isconfirmed and bar_index > last_bar_index - 1500 and bar_index >= ofProfLen and inSess and not newsBlock and bar_index - ofLast >= ofGap
+    // Volumenprofil der letzten ofProfLen Kerzen
+    float pHi = ofPHi
+    float pLo = ofPLo
+    float step = (pHi - pLo) / ofBins
+    if step > 0
+        array<float> prof = array.new<float>(ofBins, 0.0)
+        for k = 1 to ofProfLen - 1
+            int b = math.min(ofBins - 1, math.max(0, int(math.floor((hlc3[k] - pLo) / step))))
+            prof.set(b, prof.get(b) + volume[k])
+        float avgBin = prof.avg()
+        float tol = 0.25 * atr
+        // nächstes HVN unter bzw. über dem Kurs (lokales Maximum mit viel Volumen)
+        float hvnBelow = na
+        float hvnAbove = na
+        for b = 1 to ofBins - 2
+            float v = prof.get(b)
+            if v >= ofHvnMult * avgBin and v >= prof.get(b - 1) and v >= prof.get(b + 1)
+                float lvl = pLo + (b + 0.5) * step
+                if lvl <= close and (na(hvnBelow) or lvl > hvnBelow)
+                    hvnBelow := lvl
+                if lvl >= close and (na(hvnAbove) or lvl < hvnAbove)
+                    hvnAbove := lvl
+        float rng = high - low
+        bool bigVol = volume >= ofVolMult * ofVolAvg
+        // Absorption: am HVN wird aggressiv verkauft (Delta stark negativ), der Kurs fällt aber nicht weiter → Long (Short umgekehrt)
+        bool absL = bigVol and not na(hvnBelow) and low <= hvnBelow + tol and close > hvnBelow and ofDelta <= -ofDeltaMin * volume and rng > 0 and (close - low) >= 0.6 * rng and biasL
+        bool absS = bigVol and not na(hvnAbove) and high >= hvnAbove - tol and close < hvnAbove and ofDelta >= ofDeltaMin * volume and rng > 0 and (high - close) >= 0.6 * rng and biasS
+        // Delta-Divergenz: neues Tief, aber das kumulierte Delta liegt höher als beim letzten Tief (Verkäufer werden schwächer)
+        bool divL = ofLoOff == 0 and ofCvd > ofCvdPrevLo and close > open and close > hl2 and biasL
+        bool divS = ofHiOff == 0 and ofCvd < ofCvdPrevHi and close < open and close < hl2 and biasS
+        if absL or divL
+            ofL := true
+            ofSL := low - buf
+            ofName := absL ? "OF Absorption Long" : "OF Delta-Divergenz Long"
+        else if absS or divS
+            ofS := true
+            ofSL := high + buf
+            ofName := absS ? "OF Absorption Short" : "OF Delta-Divergenz Short"
+if ofL or ofS
+    float ofRisk = math.abs(close - ofSL)
+    if ofRisk >= minRisk and ofRisk <= maxRisk
+        ofLast := bar_index
+        float ofTp = ofL ? close + ofRR * ofRisk : close - ofRR * ofRisk
+        if barstate.isrealtime
+            alert(jsonEntry(ofL ? "buy" : "sell", 1, ofSL, ofTp, ofName), alert.freq_once_per_bar_close)
+    else
+        ofL := false
+        ofS := false
+plotshape(ofL, "Orderflow Long", shape.triangleup, location.belowbar, color.new(color.aqua, 0), size = size.tiny, text = "OF")
+plotshape(ofS, "Orderflow Short", shape.triangledown, location.abovebar, color.new(color.fuchsia, 0), size = size.tiny, text = "OF")
+
 if sigOn and barstate.isconfirmed
     float risk = math.abs(close - sigSL)
     if risk >= minRisk and risk <= maxRisk
@@ -471,7 +557,7 @@ if sendBars and barstate.isrealtime and barstate.isconfirmed
     bool flush = sigOn or strategy.position_size != 0 or nBuf + 1 >= bundleN or hour(time_close, "America/New_York") == 17 or
          dayofweek(time_close, "America/New_York") == dayofweek.friday and hour(time_close, "America/New_York") >= 16
     if flush
-        alert('{"type":"bar","sv":214,"ticker":"' + sym + '","time":' + str.tostring(time) + ',"tf":' + str.tostring(timeframe.in_seconds() * 1000) +
+        alert('{"type":"bar","sv":215,"ticker":"' + sym + '","time":' + str.tostring(time) + ',"tf":' + str.tostring(timeframe.in_seconds() * 1000) +
              ',"open":' + str.tostring(open, format.mintick) + ',"high":' + str.tostring(high, format.mintick) +
              ',"low":' + str.tostring(low, format.mintick) + ',"close":' + str.tostring(close, format.mintick) +
              ',"bars":[' + barBuf + '],"m1":[' + m1Buf + (m1Buf != "" and m1s != "" ? "," : "") + m1s + ']}', alert.freq_once_per_bar_close)

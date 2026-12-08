@@ -1648,7 +1648,10 @@ function tlItems(items, withDate) {
       else if (p) out = `<span class="chip">läuft</span>`;
     } else {
       what = esc(s.reason || s.status);
-      if (sh && sh.status === "geschlossen" && sh.r != null) {
+      if (s.status === "simuliert") {   // nur in der App verfolgt, nie an den Broker
+        out = sh && sh.status === "geschlossen" && sh.r != null ? `<b class="mono ${cls(sh.r)}" title="Ergebnis der Simulation">Sim ${(sh.r > 0 ? "+" : "") + num2(sh.r)} R</b><small>keine echte Order</small>`
+          : `<small class="hint">Simulation läuft</small>`;
+      } else if (sh && sh.status === "geschlossen" && sh.r != null) {
         const helped = sh.r < 0;
         out = `<b class="mono ${helped ? "pos" : "neg"}" title="${helped ? "Der Filter hat einen Verlust verhindert" : "Der Filter hat einen Gewinn verhindert"}">hätte ${(sh.r > 0 ? "+" : "") + num2(sh.r)} R</b><small>${helped ? "gut, dass nicht" : "verpasst"}</small>`;
       } else if (sh) out = `<small class="hint">Schatten läuft</small>`;
@@ -3492,17 +3495,34 @@ try { STAB = localStorage.getItem("fvg-stab") || "uebersicht"; } catch (e) {}
 function stats() {
   if (!$("#stWrap")) {
     $("#main").innerHTML = `<div id="stWrap" style="display:contents">
-      <div class="subtabs" role="tablist">${[["uebersicht", "Übersicht"], ["woche", "Wochenbericht"], ["vergleich", "Bot vs. Backtest"], ["edge", "Edge-Check"], ["muster", "Session-Muster"]].map(([k, l]) =>
+      <div class="subtabs" role="tablist">${[["uebersicht", "Übersicht"], ["sim", "Simulation"], ["woche", "Wochenbericht"], ["vergleich", "Bot vs. Backtest"], ["edge", "Edge-Check"], ["muster", "Session-Muster"]].map(([k, l]) =>
         `<button type="button" role="tab" data-st="${k}" aria-selected="${STAB === k}">${l}</button>`).join("")}</div>
       <div id="stBody" style="display:contents"></div></div>`;
     document.querySelectorAll("[data-st]").forEach(b => b.onclick = () => { STAB = b.dataset.st; animOpen(); try { localStorage.setItem("fvg-stab", STAB); } catch (e) {}
       document.querySelectorAll("[data-st]").forEach(x => x.setAttribute("aria-selected", x === b)); $("#stBody").innerHTML = ""; stats(); });
   }
   if (STAB === "edge") return edgeView();
+  if (STAB === "sim") return simView();
   if (STAB === "muster") return musterView();
   if (STAB === "woche") return weekView();
   if (STAB === "vergleich") return compareView();
   statsOverview();
+}
+// Simulierte Trades je Strategie (nur in der App verfolgt, nie an MT5 geschickt)
+async function simView() {
+  let v; try { v = await api("/api/sim"); } catch (e) { $("#stBody").innerHTML = `<section class="panel"><p class="hint">${esc(e.message)}</p></section>`; return; }
+  if (TAB !== "stats" || STAB !== "sim") return;
+  const R = x => x == null ? "–" : (x > 0 ? "+" : "") + num2(x) + " R", ML = {echt: "echt", sim: "nur simuliert", aus: "aus"};
+  const card = k => { const x = v[k];
+    const verdict = x.n < 30 ? `<span class="chip mute">noch zu wenig Trades (${x.n} von 30)</span>` : x.avg >= 0.15 ? '<span class="chip good">vielversprechend</span>' : x.avg <= 0 ? '<span class="chip bad">verliert</span>' : '<span class="chip mute">knapp positiv</span>';
+    return `<section class="panel"><div class="section-h"><div><h2>${esc(x.name)}</h2><p class="hint" style="margin:4px 0 0">Modus: <b>${ML[x.mode] || x.mode}</b> · ${x.open} offen · Simulation ohne Gebühren und Spread</p></div>${verdict}</div>
+      <section class="kpis">${[["Trades", x.n, ""], ["Trefferquote", pct(x.wr), ""], ["Ø je Trade", R(x.avg), cls(x.avg)], ["Summe", R(x.sum), cls(x.sum)], ["Profitfaktor", x.pf != null ? num2(x.pf) : "–", ""]]
+        .map(([l, val, c]) => `<div class="kpi"><span class="l">${l}</span><span class="v ${c}">${val}</span></div>`).join("")}</section>
+      ${x.last.length ? `<div class="scroll" style="margin-top:10px"><table class="cf-t"><thead><tr><th class="t">Zeit</th><th class="t">Setup</th><th>Einstieg</th><th>Stop</th><th>Ziel</th><th>Ergebnis</th></tr></thead><tbody>${x.last.map(t =>
+        `<tr><td class="t">${dtm(t.opened)}</td><td class="t">${esc(t.setup)}</td><td class="mono">${px(t.entry)}</td><td class="mono">${px(t.sl)}</td><td class="mono">${t.tp != null ? px(t.tp) : "–"}</td><td class="mono ${cls(t.r)}">${t.status === "offen" ? '<span class="chip">läuft</span>' : R(t.r) + (t.reason ? ` <span class="hint">${esc(t.reason)}</span>` : "")}</td></tr>`).join("")}</tbody></table></div>`
+        : '<p class="hint" style="margin:10px 0 0">Noch keine simulierten Trades.</p>'}</section>`; };
+  $("#stBody").innerHTML = `<section class="panel"><h2>Simulation</h2><p class="hint" style="margin:4px 0 0;line-height:1.6">Signale einer Strategie auf „Nur simulieren“ (Einstellungen → Strategien) werden hier mit Einstieg, Stop und Ziel verfolgt, ohne echte Order. Erst ab etwa 30 Trades ist das Ergebnis halbwegs aussagekräftig – auch dann kann es Zufall sein.</p></section>
+    ${card("orderflow")}${card("fvg")}`;
 }
 function statsOverview() {
   const st = S.stats;
@@ -4502,6 +4522,7 @@ const SIC = {
   backup: '<path d="M4 7h16v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M3 4h18v3H3zM10 11h4"/>',
   learn: '<path d="M12 4 3 9l9 5 9-5z"/><path d="M7 11.5V16c0 1 2.2 2.5 5 2.5s5-1.5 5-2.5v-4.5"/>',
   acc: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  strat: '<path d="M4 18 9 12l3 3 8-9"/><circle cx="9" cy="12" r="1.5"/><path d="M4 6h5M4 9h3"/>',
   conf: '<path d="m5 12 3 3 5-6"/><path d="m12 15 1.5 1.5L19 10"/><rect x="3" y="4" width="18" height="16" rx="4"/>',
   adv: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
 };
@@ -4576,6 +4597,13 @@ function settings() {
     ${field("ct", "Kontrakttyp", sz.contract_type, {select: [["auto", "Automatisch (Mini oder Micro)"], ["mini", "Nur Mini (NQ / ES)"], ["micro", "Nur Micro (MNQ / MES)"]]})}
     ${field("mq", "Höchstens Kontrakte", sz.max_qty, {attrs: {min: 1, step: 1}})}
     <div class="preview"><span class="hint">Beispiel mit gespeicherter Einstellung</span><div><b>NQ</b> ${prev("NQ")}</div><div><b>ES</b> ${prev("ES")}</div></div>`)}
+
+  ${(() => { const stc = c.strategies || {fvg: "echt", orderflow: "sim"}, ML = {echt: "echt", sim: "nur simulieren", aus: "aus"};
+    const opts = [["echt", "Echt handeln"], ["sim", "Nur simulieren (keine echte Order)"], ["aus", "Aus (Signale ignorieren)"]];
+    return sec("strat", "Strategien", `FVG: ${ML[stc.fvg]} · Orderflow: ${ML[stc.orderflow]}`, stc.orderflow === "sim" || stc.fvg === "sim" ? '<span class="chip warn">Simulation läuft</span>' : "", `
+    <p class="hint" style="margin:0 0 8px">Welche Strategie aus TradingView echte Trades auslöst. „Nur simulieren“ verfolgt die Signale mit Einstieg, Stop und Ziel nur in der App mit – ohne Order an MT5. Die Auswertung steht unter Statistik → Simulation.</p>
+    ${field("stFvg", "FVG-Strategie (FVG, iFVG, Silver Bullet, Sweep, ORB, VWAP)", stc.fvg, {select: opts})}
+    ${field("stOf", "Orderflow-Strategie (Absorption, Delta-Divergenz)", stc.orderflow, {select: opts, help: "Braucht das TradingView-Script ab 2.15 auf NQ1!/MNQ1! mit „Orderflow-Signale senden“."})}`); })()}
 
   ${sec("conf", "Bias & Bestätigungen", (cfg0.enabled ? `Ein Trade braucht mindestens ${cfg0.min} Bestätigungen` : "Bestätigungen aus") + " · " + ({streng: "nie gegen den Tages-Bias", hinweis: "Bias nur als Hinweis", aus: "ohne Bias"}[(c.bias || {}).mode] || ""), cfg0.enabled ? `<span class="chip good">mind. ${cfg0.min}</span>` : '<span class="chip warn">aus</span>', `
     ${intro("Der Bot steigt nur ein, wenn mehrere Gründe zusammenkommen. Das Signal aus TradingView zählt als eine Bestätigung, den Rest prüft die App selbst.")}
@@ -4757,7 +4785,7 @@ function settings() {
       safe_stop: {NQ: {default: num("nqd"), min: num("nqmin"), max: num("nqmax")}, ES: {default: num("esd"), min: num("esmin"), max: num("esmax")}, default_rr: num("rr")},
       risk: {max_daily_loss: num("mdl"), daily_profit_stop: num("dps") ?? 0, daily_stop_close: v("dsc"), max_trades_day: parseInt(v("mtd")), max_open: parseInt(v("mo")), enforce_session: v("es"), all_day: v("ad"), flat_at_session_end: v("fe"),
         sessions: Object.fromEntries([...document.querySelectorAll("[data-sess]")].map(x => [x.dataset.sess, x.checked]))},
-      auto_update: v("au"), manual_trade: v("mtOn"),
+      auto_update: v("au"), manual_trade: v("mtOn"), strategies: {fvg: v("stFvg"), orderflow: v("stOf")},
       news: {enabled: v("nwE"), before_min: parseInt(v("nwB")), after_min: parseInt(v("nwA")), impact: v("nwI"), usd_only: v("nwU"), close_before: v("nwC")},
       suggestion_timeout_sec: parseInt(v("to")), follow_tv_exits: v("fx"), early_exit: v("ee"), stop_follow: v("sf"),
       bias: {mode: v("bsM")},

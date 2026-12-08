@@ -152,6 +152,7 @@ DEFAULT_CONFIG = {
     "hook_confirmed": "",
     "auto_update": False,      # neue Versionen selbst installieren (nur ohne offenen Trade)
     "manual_trade": False,     # „Trade von Hand“ im Cockpit (Einstellungen → standardmäßig aus)
+    "strategies": {"fvg": "echt", "orderflow": "sim"},   # je Strategie: echt handeln, nur simulieren oder aus
     "update_url": DEFAULT_UPDATE_URL,   # Adresse der version.json für Updates      # zuletzt in TradingView eingetragene Webhook-Adresse
     "webhook_token": "",
     "follow_tv_exits": True,
@@ -529,6 +530,8 @@ def manage_stop(side, entry, risk, stop, best, rule):
     return new
 
 
+STRAT_NAMES = {"fvg": "FVG", "orderflow": "Orderflow"}
+
 # ───────────────────────── Regel-Finder: Marktlage beim Signal ─────────────────────────
 FEATURES = {
     "side": "Richtung", "hour": "Uhrzeit (NY)", "weekday": "Wochentag", "session": "Session",
@@ -861,6 +864,9 @@ class Engine:
         c["view_accounts"] = [str(x) for x in (c.get("view_accounts") or []) if str(x).isdigit()][:20]
         c["local_no_pw"] = bool(c.get("local_no_pw", True))
         c["manual_trade"] = bool(c.get("manual_trade"))
+        st = c.get("strategies") or {}
+        c["strategies"] = {k: (st.get(k) if st.get(k) in ("echt", "sim", "aus") else dflt)
+                           for k, dflt in (("fvg", "echt"), ("orderflow", "sim"))}
         bk = c.setdefault("backup", {})
         bk["enabled"] = bool(bk.get("enabled", True))
         bk["extra_dir"] = str(bk.get("extra_dir") or "").strip().strip('"')
@@ -1188,6 +1194,10 @@ class Engine:
             self._ghost_bar(fam, bar)
         except Exception as e:  # noqa: BLE001  Nachverfolgung darf den Handel nie stören
             self.db.log(f"Nachverfolgung fehlgeschlagen: {e}", "warn")
+        try:
+            self._sim_bar(fam, bar)
+        except Exception as e:  # noqa: BLE001
+            self.db.log(f"Simulation: Nachverfolgung fehlgeschlagen: {e}", "warn")
         for sh in self.db.open_shadows():
             if sh["fam"] != fam or not self._bar_after(sh, bar):
                 continue
@@ -1413,6 +1423,23 @@ class Engine:
 
         sl, tp, flags = self._safe_stop(fam, side, price, self._num(p.get("stopLoss") or p.get("sl")),
                                          self._num(p.get("takeProfit") or p.get("tp")))
+        # Strategie (FVG oder Orderflow): je nach Einstellung echt handeln, nur simulieren oder ignorieren
+        strat = self.strat_of(base["setup"])
+        mode = (self.cfg.get("strategies") or {}).get(strat, "echt")
+        if not is_test and mode in ("sim", "aus"):
+            name = STRAT_NAMES[strat]
+            if mode == "aus":
+                base.update(status="blockiert", reason=f"Strategie {name} ist ausgeschaltet (Einstellungen → Strategien)")
+                self.db.add_signal(base)
+                return {"ok": False, "status": "blockiert", "reason": base["reason"]}
+            base.update(status="simuliert", sl=sl, tp=tp, qty=0, flags=[],
+                        reason=f"Nur simuliert (Strategie {name}: Simulation) – keine echte Order")
+            self.db.add_signal(base)
+            self.db.add_sim({"id": uuid.uuid4().hex[:10], "signal_id": sid, "strat": strat, "setup": base["setup"], "fam": fam,
+                             "side": side, "entry": price, "sl": sl, "tp": tp, "opened": time.time(), "status": "offen",
+                             "bar_time": base["bar_time"], "reason": str(p.get("why") or "")[:160]})
+            self.db.log(f"Simulation {name}: {side.upper()} {fam} @ {price:.2f} · Stop {sl:.2f} · Ziel {tp:.2f} ({base['setup']})")
+            return {"ok": True, "status": "simuliert", "id": sid}
         sig_ts = base["bar_time"] / 1000 if base["bar_time"] and abs(base["bar_time"] / 1000 - time.time()) < 400 * 86400 else None
         try:
             ctx = self.context(fam, side, price, sig_ts)
@@ -2461,6 +2488,48 @@ class Engine:
             self.db.log("Paper-Konto zurückgesetzt")
 
     # ───────── Lernmodul ─────────
+    @staticmethod
+    def strat_of(setup):
+        """Zu welcher Strategie ein Signal gehört: Orderflow-Signale beginnen mit „OF “, alles andere ist die FVG-Strategie."""
+        return "orderflow" if str(setup or "").upper().startswith("OF ") else "fvg"
+
+    def _sim_bar(self, fam, bar):
+        """Simulierte Trades wie echte verfolgen: Stop oder Ziel (Stop zuerst, wenn beides in einer Kerze), sonst Sessionende."""
+        bar_ny = ny_time(bar["time"] / 1000) if bar.get("time") else None
+        for x in self.db.open_sims():
+            if x["fam"] != fam or not self._bar_after(x, bar):
+                continue
+            long_ = x["side"] == "long"
+            hit = None
+            if (bar["low"] <= x["sl"]) if long_ else (bar["high"] >= x["sl"]):
+                hit = (x["sl"], "Stop")
+            elif x["tp"] and ((bar["high"] >= x["tp"]) if long_ else (bar["low"] <= x["tp"])):
+                hit = (x["tp"], "Ziel")
+            elif bar_ny and bar_ny >= self._session_end(x):
+                hit = (bar["open"], "Sessionende")
+            if hit:
+                risk = abs(x["entry"] - x["sl"]) or 1e-9
+                d = 1 if long_ else -1
+                self.db.update_sim(x["id"], status="geschlossen", closed=time.time(), exit=hit[0],
+                                   r=round((hit[0] - x["entry"]) * d / risk, 3), reason=hit[1])
+
+    def sim_view(self):
+        """Simulierte Trades je Strategie: Anzahl, Treffer, Ø R, Summe R und die letzten Trades."""
+        rows = self.db.rows("SELECT * FROM simtrades ORDER BY opened DESC LIMIT 2000")
+        out = {}
+        for k, name in STRAT_NAMES.items():
+            mine = [x for x in rows if x["strat"] == k]
+            done = [x for x in mine if x["status"] == "geschlossen" and x["r"] is not None]
+            rs = [x["r"] for x in done]
+            n = len(rs)
+            out[k] = {"name": name, "mode": (self.cfg.get("strategies") or {}).get(k, "echt"), "open": len(mine) - len(done), "n": n,
+                      "wr": round(sum(1 for r in rs if r > 0) / n * 100, 1) if n else None,
+                      "avg": round(sum(rs) / n, 3) if n else None, "sum": round(sum(rs), 2) if n else 0.0,
+                      "pf": round(sum(r for r in rs if r > 0) / -sum(r for r in rs if r < 0), 2) if any(r < 0 for r in rs) else None,
+                      "last": [{k2: x[k2] for k2 in ("setup", "side", "entry", "sl", "tp", "opened", "closed", "exit", "r", "status", "reason")}
+                               for x in mine[:30]]}
+        return out
+
     def _close_shadow(self, sh, exit_price):
         risk = abs(sh["entry"] - sh["sl"]) or 1e-9
         d = 1 if sh["side"] == "long" else -1
@@ -5910,7 +5979,7 @@ class Engine:
         rs = [x for x in (self._r_of(p) for p in closed) if x is not None]
         opens = [p for p in self.db.open_positions() if p["broker"] == self.broker.name and self._acc_ok(p, sel)]
         sigs = [s for s in self.db.rows("SELECT status, reason, is_test FROM signals WHERE ts>=?", (start,))
-                if not s["is_test"] and s["status"] != "gefiltert"]   # in TradingView gefilterte zählen nicht als Signal
+                if not s["is_test"] and s["status"] not in ("gefiltert", "simuliert")]   # gefilterte/simulierte zählen nicht
         blocked = {}
         for s in sigs:
             if s["status"] == "blockiert":
@@ -5953,6 +6022,7 @@ class Engine:
         pos = {p["signal_id"]: p for p in self.db.rows(
             "SELECT signal_id, status, exit, pnl, close_reason, entry, initial_sl, qty, root, closed, broker, broker_ref FROM positions WHERE opened>=? AND opened<?", (a, b))}
         sh = {x["signal_id"]: x for x in self.db.rows("SELECT signal_id, status, r FROM shadow WHERE opened>=? AND opened<?", (a, b))}
+        sims = {x["signal_id"]: x for x in self.db.rows("SELECT signal_id, status, r, reason FROM simtrades WHERE opened>=? AND opened<?", (a, b))}
         out = []
         for s in sigs:
             try:
@@ -5964,7 +6034,7 @@ class Engine:
                 p = self._real(self.db._decode_pos(dict(p))) if p["status"] == "geschlossen" else p
                 s["pos"] = {"status": p["status"], "exit": p["exit"], "pnl": p["pnl"], "reason": p["close_reason"],
                             "r": round(self._r_of(p), 2) if self._r_of(p) is not None else None}
-            x = sh.get(s["id"])
+            x = sh.get(s["id"]) or sims.get(s["id"])   # Simulation wird wie ein Schatten-Trade angezeigt
             if x:
                 s["shadow"] = {"status": x["status"], "r": x["r"]}
             if s["status"] == "blockiert":
@@ -6109,10 +6179,10 @@ class Engine:
                                                                "10 Minuten später an. Neues Script einspielen (Einstellungen → TradingView), dann sind die Bestätigungen aktuell"))
             else:
                 items.append(("conf", "Bestätigungen", "ok", f"mindestens {cfc['min']} je Trade · Kursdaten aktuell"))
-        if self.script_v and max(self.script_v.values()) < 214:
-            items.append(("script", "TradingView-Script", "off", "Neues Script 2.14 verfügbar: meldet auch Setups, die schon in TradingView gefiltert "
-                                                                  "werden (Session, News, Trend, Stop zu groß). Einstellungen → TradingView → "
-                                                                  "„Strategie-Script kopieren“ und in TradingView ersetzen"))
+        if self.script_v and max(self.script_v.values()) < 215:
+            items.append(("script", "TradingView-Script", "off", "Neues Script 2.15 verfügbar: meldet gefilterte Setups und kann Orderflow-Signale senden. "
+                                                                  "Einstellungen → TradingView → „Strategie-Script kopieren“, in TradingView ersetzen "
+                                                                  "und den Alarm neu speichern"))
         ds = self.daystop()
         if ds["hit"]:
             items.append(("daystop", "Tages-Stopp", "warn", ds["text"]))
@@ -6146,7 +6216,7 @@ class Engine:
                 x["pnl"] = round(x["pnl"] + p["pnl"], 2)
                 x["r"] = round(x["r"] + (r or 0), 2)
         sigs = [s for s in self.db.rows("SELECT id, status, reason, setup, is_test FROM signals WHERE ts>=? AND ts<?", (a, b))
-                if not s["is_test"] and s["status"] != "gefiltert"]
+                if not s["is_test"] and s["status"] not in ("gefiltert", "simuliert")]
         shr = {x["signal_id"]: x["r"] for x in self.db.rows("SELECT signal_id, r FROM shadow WHERE opened>=? AND opened<? AND r IS NOT NULL", (a, b))}
         blocked = {}
         for s in sigs:

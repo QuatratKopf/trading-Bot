@@ -27,6 +27,12 @@ CREATE TABLE IF NOT EXISTS shadow (
     entry REAL, sl REAL, tp REAL, opened REAL, closed REAL, exit REAL, r REAL,
     status TEXT, ny_hour INTEGER, ny_weekday INTEGER, bar_time REAL, ctx TEXT
 );
+CREATE TABLE IF NOT EXISTS simtrades (
+    id TEXT PRIMARY KEY,
+    signal_id TEXT, strat TEXT, setup TEXT, fam TEXT, side TEXT,
+    entry REAL, sl REAL, tp REAL, opened REAL, closed REAL, exit REAL, r REAL,
+    status TEXT, bar_time REAL, reason TEXT, usd_pp REAL
+);
 CREATE TABLE IF NOT EXISTS variants (
     id TEXT PRIMARY KEY,
     shadow_id TEXT, setup TEXT, fam TEXT, side TEXT, var TEXT,
@@ -199,6 +205,17 @@ class DB:
             self.con.executemany(f"INSERT INTO variants ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
                                  [list(r.values()) for r in rows])
             self.con.commit()
+
+    def add_sim(self, s):
+        cols = list(s.keys())
+        self._exec(f"INSERT INTO simtrades ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", list(s.values()))
+
+    def open_sims(self):
+        return self.rows("SELECT * FROM simtrades WHERE status='offen'")
+
+    def update_sim(self, sid, **kw):
+        sets = ",".join(f"{k}=?" for k in kw)
+        self._exec(f"UPDATE simtrades SET {sets} WHERE id=?", list(kw.values()) + [sid])
 
     def open_variants(self):
         return self.rows("SELECT * FROM variants WHERE status='offen'")
