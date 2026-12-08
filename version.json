@@ -1,6 +1,6 @@
 {
-  "version": "3.41.0",
-  "file": "releases/FVG-Trader-3.41.0.cmd",
-  "sha256": "37b11e15b8d48a68d8f1750e46000e9c44a887e3ec4ba18e36044382caaec206",
-  "notes": "Orderflow zum Testen: TradingView-Script 2.15 (Absorption am HVN, Delta-Divergenz auf NQ1!/MNQ1!); Einstellungen → Strategien: FVG / Orderflow je echt, nur simulieren oder aus; Statistik → Simulation"
+  "version": "3.41.1",
+  "file": "releases/FVG-Trader-3.41.1.cmd",
+  "sha256": "26bb689cbb1353cf958c8520b132244563653f29ebfde86a7ced5cba88d9de6a",
+  "notes": "Umstellen des TradingView-Charts (z. B. NAS100USD → NQ1!): alte Kerzen werden gesichert und ans neue Preisniveau angeglichen, offene Trades/Simulationen mitgenommen, zweite Kerzen-Quelle wird erkannt"
 }

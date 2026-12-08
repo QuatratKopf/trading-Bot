@@ -217,6 +217,46 @@ class DB:
         sets = ",".join(f"{k}=?" for k in kw)
         self._exec(f"UPDATE simtrades SET {sets} WHERE id=?", list(kw.values()) + [sid])
 
+    def backup_bars(self, fam, src):
+        """Kerzen einer Quelle vor einer Änderung sichern (Tabelle bars_backup, nichts geht verloren)."""
+        with self.lock:
+            self.con.execute("CREATE TABLE IF NOT EXISTS bars_backup (tbl TEXT, src TEXT, saved REAL, fam TEXT, t REAL, o REAL, h REAL, l REAL, c REAL)")
+            now = time.time()
+            n = 0
+            for tbl in ("bars", "bars1"):
+                n += self.con.execute(f"INSERT INTO bars_backup SELECT ?, ?, ?, fam, t, o, h, l, c FROM {tbl} WHERE fam=?",
+                                      (tbl, src, now, fam)).rowcount
+            self.con.commit()
+            return n
+
+    def shift_bars(self, fam, delta):
+        with self.lock:
+            for tbl in ("bars", "bars1"):
+                self.con.execute(f"UPDATE {tbl} SET o=o+?, h=h+?, l=l+?, c=c+? WHERE fam=?", (delta, delta, delta, delta, fam))
+            self.con.commit()
+
+    def shift_open(self, fam, delta):
+        """Offene Positionen, Schatten-Trades, Simulationen und Varianten auf das neue Preisniveau mitnehmen."""
+        roots = ("NQ", "MNQ") if fam == "NQ" else ("ES", "MES")
+        with self.lock:
+            q = ",".join("?" * len(roots))
+            self.con.execute(f"UPDATE positions SET entry=entry+?, sl=sl+?, tp=CASE WHEN tp IS NULL THEN NULL ELSE tp+? END, "
+                             f"initial_sl=CASE WHEN initial_sl IS NULL THEN NULL ELSE initial_sl+? END WHERE status='offen' AND root IN ({q})",
+                             (delta, delta, delta, delta, *roots))
+            self.con.execute("UPDATE shadow SET entry=entry+?, sl=sl+?, tp=tp+? WHERE status='offen' AND fam=?", (delta, delta, delta, fam))
+            self.con.execute("UPDATE simtrades SET entry=entry+?, sl=sl+?, tp=CASE WHEN tp IS NULL THEN NULL ELSE tp+? END WHERE status='offen' AND fam=?",
+                             (delta, delta, delta, fam))
+            self.con.execute("UPDATE variants SET entry=entry+?, stop=stop+?, tp=CASE WHEN tp IS NULL THEN NULL ELSE tp+? END, "
+                             "best=CASE WHEN best IS NULL THEN NULL ELSE best+? END WHERE status='offen' AND fam=?", (delta, delta, delta, delta, fam))
+            self.con.commit()
+
+    def hide_bars(self, fam):
+        """Nach dem Sichern aus den Arbeitstabellen nehmen (die Kopie bleibt in bars_backup)."""
+        with self.lock:
+            for tbl in ("bars", "bars1"):
+                self.con.execute(f"DELETE FROM {tbl} WHERE fam=?", (fam,))
+            self.con.commit()
+
     def open_variants(self):
         return self.rows("SELECT * FROM variants WHERE status='offen'")
 

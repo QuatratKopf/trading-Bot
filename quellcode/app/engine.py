@@ -1100,11 +1100,60 @@ class Engine:
         except (TypeError, ValueError):
             return None
 
+    def _bar_source(self, fam, ticker, bar):
+        """Wechselt die Kerzen-Quelle (z. B. NAS100USD → NQ1!), liegen alte und neue Kerzen auf verschiedenem Preisniveau.
+        Dann die alten Kerzen sichern und um den Abstand angleichen, damit kein falscher Kurssprung entsteht.
+        Kommen Kerzen abwechselnd von zwei Charts, gilt die zuletzt eingestellte Quelle. Rückgabe False = Kerze ignorieren."""
+        t = (ticker or "").upper().split(":")[-1].strip()
+        if not t:
+            return True
+        src = self.cfg.setdefault("bar_src", {})
+        old = src.get(fam)
+        if not old:
+            src[fam] = t
+            self._write_cfg(self.cfg)
+            return True
+        if old == t:
+            return True
+        sw = self.cfg.setdefault("bar_switch", {}).get(fam) or {}
+        if time.time() - (sw.get("at") or 0) < 6 * 3600 and sw.get("from") == t:
+            # gerade erst umgestellt und jetzt wieder Kerzen der alten Quelle: zwei Charts senden gleichzeitig
+            if time.time() - getattr(self, "_two_src_note", 0) > 1800:
+                self._two_src_note = time.time()
+                self.db.log(f"Kerzen kommen von zwei TradingView-Charts ({t} und {old}). Die App nutzt nur {old}. "
+                            f"Im Chart {t} im Script „Kerzen-Daten an die App senden“ ausschalten oder den Alarm dort löschen.", "warn")
+            return False
+        last = self.db.one("SELECT t, c FROM bars WHERE fam=? ORDER BY t DESC LIMIT 1", (fam,))
+        gap_ok = last and bar.get("time") and 0 < bar["time"] - last["t"] <= 20 * 60000
+        delta = round(bar["open"] - last["c"], 2) if gap_ok else None
+        n = self.db.backup_bars(fam, old)   # erst sichern, dann ändern
+        if delta is not None:
+            self.db.shift_bars(fam, delta)
+            self.db.shift_open(fam, delta)
+            msg = (f"Kerzen-Quelle für {fam} gewechselt: {old} → {t}. Die bisherigen {n} Kerzen sind gesichert und um "
+                   f"{delta:+.2f} Punkte an das neue Preisniveau angeglichen (kein falscher Kurssprung).")
+        else:
+            self.db.hide_bars(fam)
+            msg = (f"Kerzen-Quelle für {fam} gewechselt: {old} → {t}. Die bisherigen {n} Kerzen sind gesichert und werden nicht mehr "
+                   "benutzt (Abstand nicht sicher messbar). Bestätigungen und Bias brauchen jetzt etwa 150 neue Kerzen.")
+        self.db.log(msg, "warn")
+        self.notify("errors", "Kerzen-Quelle gewechselt", msg, "info")
+        src[fam] = t
+        self.cfg["bar_switch"][fam] = {"at": time.time(), "from": old, "to": t, "delta": delta}
+        self._write_cfg(self.cfg)
+        self._sum_cache, self._conf_cache, self._conf_now = {}, {}, {}
+        self.ticks[fam] = []            # Live-Kurse der alten Quelle verwerfen
+        self.last_tick.pop(fam, None)
+        return True
+
     def _on_bar(self, p):
         fam = family(self._root(p.get("ticker")))
         bar = {k: self._num(p.get(k)) for k in ("open", "high", "low", "close")}
         if None in bar.values():
             raise ValueError("Bar-Nachricht unvollständig")
+        bar["time"] = self._num(p.get("time"))
+        if not self._bar_source(fam, p.get("ticker"), bar):
+            return {"ok": True, "type": "bar", "status": "andere Quelle"}
         bar["ts"] = time.time()
         bar["time"] = self._num(p.get("time"))
         if bar["time"]:
