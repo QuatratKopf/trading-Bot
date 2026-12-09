@@ -1,6 +1,6 @@
 {
-  "version": "3.42.0",
-  "file": "releases/FVG-Trader-3.42.0.cmd",
-  "sha256": "693fa3c4cbbcd974c476273463296256a2ce2ab0b04ca9e663db0a53fe5a82b9",
-  "notes": "Stop-Check (Statistik): alle bisherigen Signale mit weiteren Stops nachgespielt – zeigt, wie oft erst ausgestoppt und dann Richtung Ziel; neue Einstellung „Stop weiter weg“ (+25/50/100 %, Ziel bleibt, Lots kleiner)"
+  "version": "3.43.0",
+  "file": "releases/FVG-Trader-3.43.0.cmd",
+  "sha256": "3c9a00d4f09b84bc4d13be56167cd3cd2f491a87105604be9211b1fd19e88a85",
+  "notes": "Orderflow überarbeitet (Script 2.17): erst der Ort (Value Area, POC, LVN), dann die Bestätigung – Modelle Failed Auction (Ziel POC) und Trend/LVN-Retest; gefilterte Setups nicht mehr in den Bot-Entscheidungen"
 }

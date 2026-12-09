@@ -6142,7 +6142,8 @@ class Engine:
         b = a + 86400 + 3600
         sigs = self.db.rows("SELECT id, ts, root, side, setup, entry, sl, tp, qty, risk_usd, flags, status, reason, is_test, mgmt, confs "
                             "FROM signals WHERE ts>=? AND ts<? ORDER BY ts", (a, b))
-        sigs = [s for s in sigs if trading_day(s["ts"]) == d]
+        # in TradingView gefilterte Setups nicht in den Entscheidungen zeigen (im Chart bleiben sie als kleine Kreise)
+        sigs = [s for s in sigs if trading_day(s["ts"]) == d and s["status"] != "gefiltert"]
         pos = {p["signal_id"]: p for p in self.db.rows(
             "SELECT signal_id, status, exit, pnl, close_reason, entry, initial_sl, qty, root, closed, broker, broker_ref FROM positions WHERE opened>=? AND opened<?", (a, b))}
         sh = {x["signal_id"]: x for x in self.db.rows("SELECT signal_id, status, r FROM shadow WHERE opened>=? AND opened<?", (a, b))}
@@ -6303,8 +6304,8 @@ class Engine:
                                                                "10 Minuten später an. Neues Script einspielen (Einstellungen → TradingView), dann sind die Bestätigungen aktuell"))
             else:
                 items.append(("conf", "Bestätigungen", "ok", f"mindestens {cfc['min']} je Trade · Kursdaten aktuell"))
-        if self.script_v and max(self.script_v.values()) < 216:
-            items.append(("script", "TradingView-Script", "off", "Neues Script 2.16 verfügbar: meldet gefilterte Setups und kann Orderflow-Signale senden (auch von einem zweiten 1-Minuten-Chart). "
+        if self.script_v and max(self.script_v.values()) < 217:
+            items.append(("script", "TradingView-Script", "off", "Neues Script 2.17 verfügbar: überarbeitete Orderflow-Strategie (Failed Auction und Trend/LVN). "
                                                                   "Einstellungen → TradingView → „Strategie-Script kopieren“, in TradingView ersetzen "
                                                                   "und den Alarm neu speichern"))
         ds = self.daystop()

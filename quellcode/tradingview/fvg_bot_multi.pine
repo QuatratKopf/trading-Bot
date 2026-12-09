@@ -2,7 +2,7 @@
 // Multi-Strategie Futures-Bot für NQ & ES (auch MNQ / MES)
 // Strategien: FVG, inverse FVG, Silver Bullet (FVG 10–11 NY), Opening Range Breakout, Liquidity Sweep (Vortag), VWAP-Reclaim
 // Verbindung zur FVG-Trader-App: Alert mit „Orderausführungen und alert()-Aufrufe“, Webhook = App-URL
-// Script-Version 2.16 (Orderflow-Signale zum Testen, Schalter „Nur Orderflow“ für einen zweiten 1-Minuten-Chart)
+// Script-Version 2.17 (Orderflow neu: erst der Ort – Value Area, POC, LVN –, dann die Bestätigung im Orderflow; Modelle Failed Auction und Trend/LVN)
 // Chart: NQ1! oder ES1! (Futures) bzw. US100/NAS100 oder US500 (CFDs, z. B. für MT5), Timeframe 5m (empfohlen) oder 1m/3m
 // Auto-Trading: Alert auf diese Strategie, Nachricht = {{strategy.order.alert_message}}, Webhook-URL deines Brokers/Connectors
 //@version=6
@@ -76,14 +76,17 @@ grpOF  = "⑦ Orderflow (Test)"
 useOF0     = input.bool(false, "Orderflow-Signale senden (nur auf NQ1!/MNQ1! mit echtem Volumen sinnvoll)", group = grpOF)
 onlyOF     = input.bool(false, "Nur Orderflow (zweiter Chart, z. B. 1 Minute): FVG-Strategien, Kerzen-Daten und gefilterte Meldungen hier aus", group = grpOF)
 useOF      = useOF0 or onlyOF
+ofModel    = input.string("Beide", "Orderflow-Modell", options = ["Beide", "Failed Auction (zurück in den Wert)", "Trend (LVN-Retest)"], group = grpOF)
 ofLtf      = input.timeframe("1", "Delta aus Unterkerzen von", group = grpOF)
-ofProfLen  = input.int(288, "Volumenprofil über … Kerzen (288 = 1 Tag bei 5m)", minval = 50, maxval = 1000, group = grpOF)
+ofProfLen  = input.int(288, "Volumenprofil über … Kerzen (288 = 1 Tag bei 5m, 900 bei 1m)", minval = 50, maxval = 990, group = grpOF)
 ofBins     = input.int(60, "Volumenprofil-Stufen", minval = 20, maxval = 150, group = grpOF)
-ofHvnMult  = input.float(1.4, "HVN: Volumen ≥ × Durchschnitt der Stufen", minval = 1.0, step = 0.1, group = grpOF)
+ofVA       = input.float(70, "Value Area (% des Volumens)", minval = 50, maxval = 90, step = 5, group = grpOF)
+ofLvnMult  = input.float(0.5, "LVN: Volumen ≤ × Durchschnitt der Stufen", minval = 0.1, maxval = 0.9, step = 0.05, group = grpOF)
 ofVolMult  = input.float(1.5, "Absorption: Kerzen-Volumen ≥ × Durchschnitt (20)", minval = 1.0, step = 0.1, group = grpOF)
-ofDeltaMin = input.float(0.25, "Absorption: Gegen-Delta ≥ Anteil vom Volumen", minval = 0.05, maxval = 0.9, step = 0.05, group = grpOF)
-ofDivLen   = input.int(20, "Delta-Divergenz: neues Hoch/Tief der letzten … Kerzen", minval = 5, group = grpOF)
-ofRR       = input.float(2.0, "Orderflow-Ziel (R-Vielfaches)", minval = 0.5, step = 0.25, group = grpOF)
+ofDeltaMin = input.float(0.25, "Delta ≥ Anteil vom Volumen (Absorption bzw. Aggression)", minval = 0.05, maxval = 0.9, step = 0.05, group = grpOF)
+ofDivLen   = input.int(20, "Erschöpfung: neues Hoch/Tief der letzten … Kerzen ohne neues Delta-Hoch/-Tief", minval = 5, group = grpOF)
+ofMinR     = input.float(1.0, "Failed Auction: Ziel (POC) mindestens … R entfernt", minval = 0.5, step = 0.25, group = grpOF)
+ofRR       = input.float(2.0, "Trend-Modell: Ziel (R-Vielfaches)", minval = 0.5, step = 0.25, group = grpOF)
 ofGap      = input.int(3, "Mindestabstand zwischen Orderflow-Signalen (Kerzen)", minval = 1, group = grpOF)
 showZones   = input.bool(true,  "Zonen zeichnen",                         group = grpVis)
 showEma     = input.bool(true,  "Bias-EMA zeichnen",                      group = grpVis)
@@ -427,8 +430,11 @@ if fName != "" and barstate.isrealtime and barstate.isconfirmed
          ',"price":' + str.tostring(close, format.mintick) + ',"stopLoss":' + str.tostring(fSL, format.mintick) + ',"reason":"' + fReason + '"}', alert.freq_once_per_bar_close)
 
 // ───────────────────────── Orderflow (Test) ─────────────────────────
-// Delta je Kerze aus den Unterkerzen (Kauf- minus Verkaufsvolumen, angenähert über die Richtung jeder 1-Minuten-Kerze),
-// kumuliertes Delta je Handelstag und ein selbst berechnetes Volumenprofil (HVN = Preisstufen mit viel Volumen).
+// Aufbau wie in der gängigen Orderflow-Praxis: erst der ORT (Value Area, POC, LVN aus dem Volumenprofil, VWAP),
+// dann die BESTÄTIGUNG im Orderflow (Absorption, Erschöpfung, aggressives Delta). Zwei Modelle:
+//  1) Failed Auction: Ausbruch aus dem Wertbereich scheitert (Absorption oder Erschöpfung), Schluss zurück im Wert → Ziel POC
+//  2) Trend: Markt hat den Wertbereich verlassen und bleibt draußen, Rücksetzer in ein LVN, dort aggressives Delta → mit dem Trend
+// Delta je Kerze aus den Unterkerzen (Kauf- minus Verkaufsvolumen, angenähert über die Richtung jeder Unterkerze).
 // Signale gehen als eigene Nachricht an die App (Setup „OF …“) und laufen nicht über die Strategie-Positionen.
 [ofUpA, ofDnA] = request.security_lower_tf(syminfo.tickerid, ofLtf, [close > open ? volume : close < open ? 0.0 : volume * 0.5, close < open ? volume : close > open ? 0.0 : volume * 0.5])
 float ofDelta = useOF and ofUpA.size() > 0 ? ofUpA.sum() - ofDnA.sum() : 0.0
@@ -439,62 +445,104 @@ ofCvd += ofDelta
 float ofVolAvg = ta.sma(volume, 20)
 int   ofLoOff  = ta.lowestbars(low, ofDivLen)
 int   ofHiOff  = ta.highestbars(high, ofDivLen)
-float ofPHi    = ta.highest(high, ofProfLen)
-float ofPLo    = ta.lowest(low, ofProfLen)
+float ofPHi    = ta.highest(high, ofProfLen)[1]
+float ofPLo    = ta.lowest(low, ofProfLen)[1]
 // kumuliertes Delta beim vorigen Tief/Hoch (vor dieser Kerze)
 float ofCvdPrevLo = nz(ofCvd[1 - nz(ofLoOff[1])])
 float ofCvdPrevHi = nz(ofCvd[1 - nz(ofHiOff[1])])
+bool  ofMR = ofModel != "Trend (LVN-Retest)"
+bool  ofTR = ofModel != "Failed Auction (zurück in den Wert)"
 var int ofLast = -1000
 bool  ofL = false
 bool  ofS = false
 float ofSL = na
+float ofTP = na
 string ofName = ""
-if useOF and barstate.isconfirmed and bar_index > last_bar_index - 1500 and bar_index >= ofProfLen and inSess and not newsBlock and bar_index - ofLast >= ofGap
-    // Volumenprofil der letzten ofProfLen Kerzen
-    float pHi = ofPHi
-    float pLo = ofPLo
-    float step = (pHi - pLo) / ofBins
+if useOF and barstate.isconfirmed and bar_index > last_bar_index - 1500 and bar_index > ofProfLen and inSess and not newsBlock and bar_index - ofLast >= ofGap
+    float step = (ofPHi - ofPLo) / ofBins
     if step > 0
+        // Volumenprofil der letzten ofProfLen Kerzen (ohne die aktuelle)
         array<float> prof = array.new<float>(ofBins, 0.0)
-        for k = 1 to ofProfLen - 1
-            int b = math.min(ofBins - 1, math.max(0, int(math.floor((hlc3[k] - pLo) / step))))
-            prof.set(b, prof.get(b) + volume[k])
+        for k = 1 to ofProfLen
+            int bi = math.min(ofBins - 1, math.max(0, int(math.floor((hlc3[k] - ofPLo) / step))))
+            prof.set(bi, prof.get(bi) + volume[k])
+        float tot    = prof.sum()
         float avgBin = prof.avg()
-        float tol = 0.25 * atr
-        // nächstes HVN unter bzw. über dem Kurs (lokales Maximum mit viel Volumen)
-        float hvnBelow = na
-        float hvnAbove = na
-        for b = 1 to ofBins - 2
-            float v = prof.get(b)
-            if v >= ofHvnMult * avgBin and v >= prof.get(b - 1) and v >= prof.get(b + 1)
-                float lvl = pLo + (b + 0.5) * step
-                if lvl <= close and (na(hvnBelow) or lvl > hvnBelow)
-                    hvnBelow := lvl
-                if lvl >= close and (na(hvnAbove) or lvl < hvnAbove)
-                    hvnAbove := lvl
-        float rng = high - low
-        bool bigVol = volume >= ofVolMult * ofVolAvg
-        // Absorption: am HVN wird aggressiv verkauft (Delta stark negativ), der Kurs fällt aber nicht weiter → Long (Short umgekehrt)
-        bool absL = bigVol and not na(hvnBelow) and low <= hvnBelow + tol and close > hvnBelow and ofDelta <= -ofDeltaMin * volume and rng > 0 and (close - low) >= 0.6 * rng and biasL
-        bool absS = bigVol and not na(hvnAbove) and high >= hvnAbove - tol and close < hvnAbove and ofDelta >= ofDeltaMin * volume and rng > 0 and (high - close) >= 0.6 * rng and biasS
-        // Delta-Divergenz: neues Tief, aber das kumulierte Delta liegt höher als beim letzten Tief (Verkäufer werden schwächer)
-        bool divL = ofLoOff == 0 and ofCvd > ofCvdPrevLo and close > open and close > hl2 and biasL
-        bool divS = ofHiOff == 0 and ofCvd < ofCvdPrevHi and close < open and close < hl2 and biasS
-        if absL or divL
-            ofL := true
-            ofSL := low - buf
-            ofName := absL ? "OF Absorption Long" : "OF Delta-Divergenz Long"
-        else if absS or divS
-            ofS := true
-            ofSL := high + buf
-            ofName := absS ? "OF Absorption Short" : "OF Delta-Divergenz Short"
+        // POC und Value Area: vom POC nach außen, bis ofVA % des Volumens erfasst sind
+        int   poc  = prof.indexof(prof.max())
+        int   vaLo = poc
+        int   vaHi = poc
+        float acc  = prof.get(poc)
+        while acc < tot * ofVA / 100 and (vaLo > 0 or vaHi < ofBins - 1)
+            float dnV = vaLo > 0 ? prof.get(vaLo - 1) : -1.0
+            float upV = vaHi < ofBins - 1 ? prof.get(vaHi + 1) : -1.0
+            if upV >= dnV
+                vaHi += 1
+                acc += upV
+            else
+                vaLo -= 1
+                acc += dnV
+        float pocPx = ofPLo + (poc + 0.5) * step
+        float vah   = ofPLo + (vaHi + 1) * step
+        float val   = ofPLo + vaLo * step
+        float tol   = 0.25 * atr
+        float rng   = high - low
+        bool  bigVol  = volume >= ofVolMult * ofVolAvg
+        bool  closeHi = rng > 0 and (close - low) >= 0.6 * rng
+        bool  closeLo = rng > 0 and (high - close) >= 0.6 * rng
+        // 1) Failed Auction: unter VAL bzw. über VAH gescheitert, Schluss zurück im Wert, Ziel POC
+        if ofMR
+            bool absBuy  = bigVol and ofDelta <= -ofDeltaMin * volume and closeHi   // Verkäufer aggressiv, Kurs hält: absorbiert
+            bool absSell = bigVol and ofDelta >= ofDeltaMin * volume and closeLo
+            bool exhL    = ofLoOff == 0 and ofCvd > ofCvdPrevLo and close > open    // neues Tief ohne neues Delta-Tief: erschöpft
+            bool exhS    = ofHiOff == 0 and ofCvd < ofCvdPrevHi and close < open
+            if low < val and close > val and (absBuy or exhL) and biasL
+                float slA = low - buf
+                float rkA = close - slA
+                if rkA > 0 and pocPx - close >= ofMinR * rkA
+                    ofL    := true
+                    ofSL   := slA
+                    ofTP   := pocPx
+                    ofName := "OF Failed Auction Long"
+            else if high > vah and close < vah and (absSell or exhS) and biasS
+                float slB = high + buf
+                float rkB = slB - close
+                if rkB > 0 and close - pocPx >= ofMinR * rkB
+                    ofS    := true
+                    ofSL   := slB
+                    ofTP   := pocPx
+                    ofName := "OF Failed Auction Short"
+        // 2) Trend: außerhalb des Werts akzeptiert (zwei Schlusskurse draußen, richtige VWAP-Seite), Rücksetzer ins LVN mit Aggression
+        if ofTR and not ofL and not ofS
+            bool  upAcc = close > vah and close[1] > vah and close > vw
+            bool  dnAcc = close < val and close[1] < val and close < vw
+            float lvnL = na
+            float lvnS = na
+            for bj = 1 to ofBins - 2
+                if prof.get(bj) <= ofLvnMult * avgBin
+                    float lvl = ofPLo + (bj + 0.5) * step
+                    if lvl >= vah - tol and lvl <= close and math.abs(low - lvl) <= tol and (na(lvnL) or lvl > lvnL)
+                        lvnL := lvl
+                    if lvl <= val + tol and lvl >= close and math.abs(high - lvl) <= tol and (na(lvnS) or lvl < lvnS)
+                        lvnS := lvl
+            bool aggrBuy  = volume >= 1.2 * ofVolAvg and ofDelta >= ofDeltaMin * volume and closeHi
+            bool aggrSell = volume >= 1.2 * ofVolAvg and ofDelta <= -ofDeltaMin * volume and closeLo
+            if upAcc and not na(lvnL) and aggrBuy and biasL
+                ofL    := true
+                ofSL   := math.min(low, lvnL - tol) - buf
+                ofTP   := close + ofRR * (close - ofSL)
+                ofName := "OF LVN Trend Long"
+            else if dnAcc and not na(lvnS) and aggrSell and biasS
+                ofS    := true
+                ofSL   := math.max(high, lvnS + tol) + buf
+                ofTP   := close - ofRR * (ofSL - close)
+                ofName := "OF LVN Trend Short"
 if ofL or ofS
     float ofRisk = math.abs(close - ofSL)
     if ofRisk >= minRisk and ofRisk <= maxRisk
         ofLast := bar_index
-        float ofTp = ofL ? close + ofRR * ofRisk : close - ofRR * ofRisk
         if barstate.isrealtime
-            alert(jsonEntry(ofL ? "buy" : "sell", 1, ofSL, ofTp, ofName), alert.freq_once_per_bar_close)
+            alert(jsonEntry(ofL ? "buy" : "sell", 1, ofSL, ofTP, ofName), alert.freq_once_per_bar_close)
     else
         ofL := false
         ofS := false
@@ -559,7 +607,7 @@ if sendBars and not onlyOF and barstate.isrealtime and barstate.isconfirmed
     bool flush = sigOn or strategy.position_size != 0 or nBuf + 1 >= bundleN or hour(time_close, "America/New_York") == 17 or
          dayofweek(time_close, "America/New_York") == dayofweek.friday and hour(time_close, "America/New_York") >= 16
     if flush
-        alert('{"type":"bar","sv":216,"ticker":"' + sym + '","time":' + str.tostring(time) + ',"tf":' + str.tostring(timeframe.in_seconds() * 1000) +
+        alert('{"type":"bar","sv":217,"ticker":"' + sym + '","time":' + str.tostring(time) + ',"tf":' + str.tostring(timeframe.in_seconds() * 1000) +
              ',"open":' + str.tostring(open, format.mintick) + ',"high":' + str.tostring(high, format.mintick) +
              ',"low":' + str.tostring(low, format.mintick) + ',"close":' + str.tostring(close, format.mintick) +
              ',"bars":[' + barBuf + '],"m1":[' + m1Buf + (m1Buf != "" and m1s != "" ? "," : "") + m1s + ']}', alert.freq_once_per_bar_close)
