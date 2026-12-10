@@ -2,7 +2,7 @@
 // Multi-Strategie Futures-Bot für NQ & ES (auch MNQ / MES)
 // Strategien: FVG, inverse FVG, Silver Bullet (FVG 10–11 NY), Opening Range Breakout, Liquidity Sweep (Vortag), VWAP-Reclaim
 // Verbindung zur FVG-Trader-App: Alert mit „Orderausführungen und alert()-Aufrufe“, Webhook = App-URL
-// Script-Version 2.17 (Orderflow neu: erst der Ort – Value Area, POC, LVN –, dann die Bestätigung im Orderflow; Modelle Failed Auction und Trend/LVN)
+// Script-Version 2.18 (mit „Nur Orderflow“ handelt der Strategietester die Orderflow-Signale selbst → Backtest direkt in TradingView)
 // Chart: NQ1! oder ES1! (Futures) bzw. US100/NAS100 oder US500 (CFDs, z. B. für MT5), Timeframe 5m (empfohlen) oder 1m/3m
 // Auto-Trading: Alert auf diese Strategie, Nachricht = {{strategy.order.alert_message}}, Webhook-URL deines Brokers/Connectors
 //@version=6
@@ -541,7 +541,20 @@ if ofL or ofS
     float ofRisk = math.abs(close - ofSL)
     if ofRisk >= minRisk and ofRisk <= maxRisk
         ofLast := bar_index
-        if barstate.isrealtime
+        if onlyOF
+            // Chart nur für Orderflow: der Strategietester handelt die Signale selbst (Backtest in TradingView).
+            // Die Nachricht an die App kommt dann über die Order (gleiche Nachricht wie sonst), nicht doppelt.
+            if strategy.position_size == 0
+                int ofQty = sizing == "Feste Kontrakte" ? fixedQty : math.max(1, math.min(maxQty, int(math.floor(riskUsd / (ofRisk * syminfo.pointvalue)))))
+                strategy.entry(ofName, ofL ? strategy.long : strategy.short, qty = ofQty, alert_message = jsonEntry(ofL ? "buy" : "sell", ofQty, ofSL, ofTP, ofName))
+                strategy.exit("Exit " + ofName, from_entry = ofName, stop = ofSL, limit = ofTP, alert_message = jsonExit(ofName))
+                tSL    := ofSL
+                tTP    := ofTP
+                tRisk  := ofRisk
+                tId    := ofName
+                beDone := false
+                tradesToday += 1
+        else if barstate.isrealtime
             alert(jsonEntry(ofL ? "buy" : "sell", 1, ofSL, ofTP, ofName), alert.freq_once_per_bar_close)
     else
         ofL := false
@@ -572,14 +585,15 @@ if useBE and not beDone and strategy.position_size != 0 and barstate.isconfirmed
         beDone := true
         strategy.exit("Exit " + tId, from_entry = tId, stop = tSL, limit = tTP, alert_message = jsonExit(tId))
 
-// Flat zum Sessionende, vor FOMC und bei Tageslimit
+// Flat zum Sessionende, vor FOMC und bei Tageslimit. Die Nachricht nennt das Setup der offenen Position, damit die App nur
+// diesen Trade schließt (wichtig, wenn ein zweiter Chart z. B. nur Orderflow handelt).
 if strategy.position_size != 0 and barstate.isconfirmed
     if flatEnd and not inSess
-        strategy.close_all(comment = "Sessionende", alert_message = jsonExit(""))
+        strategy.close_all(comment = "Sessionende", alert_message = jsonExit(strategy.opentrades.entry_id(0)))
     else if isFomc and blockFomc != "Ignorieren" and nyMin >= 13 * 60 + 50
-        strategy.close_all(comment = "FOMC", alert_message = jsonExit(""))
+        strategy.close_all(comment = "FOMC", alert_message = jsonExit(strategy.opentrades.entry_id(0)))
     else if lossHit
-        strategy.close_all(comment = "Tageslimit", alert_message = jsonExit(""))
+        strategy.close_all(comment = "Tageslimit", alert_message = jsonExit(strategy.opentrades.entry_id(0)))
 
 plot(strategy.position_size != 0 ? tSL : na, "Stop",   color = cBear, style = plot.style_linebr)
 plot(strategy.position_size != 0 ? tTP : na, "Target", color = cBull, style = plot.style_linebr)
@@ -607,7 +621,7 @@ if sendBars and not onlyOF and barstate.isrealtime and barstate.isconfirmed
     bool flush = sigOn or strategy.position_size != 0 or nBuf + 1 >= bundleN or hour(time_close, "America/New_York") == 17 or
          dayofweek(time_close, "America/New_York") == dayofweek.friday and hour(time_close, "America/New_York") >= 16
     if flush
-        alert('{"type":"bar","sv":217,"ticker":"' + sym + '","time":' + str.tostring(time) + ',"tf":' + str.tostring(timeframe.in_seconds() * 1000) +
+        alert('{"type":"bar","sv":218,"ticker":"' + sym + '","time":' + str.tostring(time) + ',"tf":' + str.tostring(timeframe.in_seconds() * 1000) +
              ',"open":' + str.tostring(open, format.mintick) + ',"high":' + str.tostring(high, format.mintick) +
              ',"low":' + str.tostring(low, format.mintick) + ',"close":' + str.tostring(close, format.mintick) +
              ',"bars":[' + barBuf + '],"m1":[' + m1Buf + (m1Buf != "" and m1s != "" ? "," : "") + m1s + ']}', alert.freq_once_per_bar_close)

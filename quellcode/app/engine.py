@@ -6304,8 +6304,8 @@ class Engine:
                                                                "10 Minuten später an. Neues Script einspielen (Einstellungen → TradingView), dann sind die Bestätigungen aktuell"))
             else:
                 items.append(("conf", "Bestätigungen", "ok", f"mindestens {cfc['min']} je Trade · Kursdaten aktuell"))
-        if self.script_v and max(self.script_v.values()) < 217:
-            items.append(("script", "TradingView-Script", "off", "Neues Script 2.17 verfügbar: überarbeitete Orderflow-Strategie (Failed Auction und Trend/LVN). "
+        if self.script_v and max(self.script_v.values()) < 218:
+            items.append(("script", "TradingView-Script", "off", "Neues Script 2.18 verfügbar: Orderflow-Backtest im Strategietester, Ausstiege nur für das eigene Setup. "
                                                                   "Einstellungen → TradingView → „Strategie-Script kopieren“, in TradingView ersetzen "
                                                                   "und den Alarm neu speichern"))
         ds = self.daystop()
