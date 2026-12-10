@@ -1118,10 +1118,15 @@ class Engine:
             src[fam] = t
             self._write_cfg(self.cfg)
             return True
+        seen = self.__dict__.setdefault("_src_seen", {})
+        seen[(fam, t)] = time.time()
         if old == t:
             return True
         sw = self.cfg.setdefault("bar_switch", {}).get(fam) or {}
-        if time.time() - (sw.get("at") or 0) < 6 * 3600 and sw.get("from") == t:
+        # Die eingestellte Quelle schickt seit 15 Minuten nichts mehr (z. B. dort „Nur Orderflow“ an oder Alarm gelöscht):
+        # dann gilt wieder der Chart, der tatsächlich Kerzen liefert
+        old_alive = time.time() - seen.get((fam, old), 0) < 15 * 60
+        if old_alive and time.time() - (sw.get("at") or 0) < 6 * 3600 and sw.get("from") == t:
             # gerade erst umgestellt und jetzt wieder Kerzen der alten Quelle: zwei Charts senden gleichzeitig
             if time.time() - getattr(self, "_two_src_note", 0) > 1800:
                 self._two_src_note = time.time()
@@ -1157,6 +1162,8 @@ class Engine:
         if None in bar.values():
             raise ValueError("Bar-Nachricht unvollständig")
         bar["time"] = self._num(p.get("time"))
+        if p.get("sv") is not None:   # Script-Version zählt auch, wenn die Kerze selbst ignoriert wird
+            self.script_v[fam] = int(self._num(p.get("sv")) or 0)
         if not self._bar_source(fam, p.get("ticker"), bar):
             return {"ok": True, "type": "bar", "status": "andere Quelle"}
         bar["ts"] = time.time()

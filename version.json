@@ -1,6 +1,6 @@
 {
-  "version": "3.43.1",
-  "file": "releases/FVG-Trader-3.43.1.cmd",
-  "sha256": "50e45b7a0e0aad45f5e99da8f5cbe226e49e118b37892e65fdf15c7f2d83cd2d",
-  "notes": "Script 2.18: mit „Nur Orderflow“ handelt der TradingView-Strategietester die Orderflow-Signale (Backtest); Ausstiege bei Sessionende/FOMC/Tageslimit schließen nur das eigene Setup"
+  "version": "3.43.2",
+  "file": "releases/FVG-Trader-3.43.2.cmd",
+  "sha256": "37e3e4373cda7c5b565d693e16b11612be2b5a03084b8db1dbdb28df57d481e1",
+  "notes": "Kerzen vom 5-Minuten-Chart werden wieder genommen, wenn der andere Chart keine mehr schickt; Script-Version wird immer erkannt"
 }
