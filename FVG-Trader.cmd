@@ -278,10 +278,42 @@ class DB:
             now = time.time()
             n = 0
             for tbl in ("bars", "bars1"):
-                n += self.con.execute(f"INSERT INTO bars_backup SELECT ?, ?, ?, fam, t, o, h, l, c FROM {tbl} WHERE fam=?",
-                                      (tbl, src, now, fam)).rowcount
+                # nur Kerzen sichern, die von dieser Quelle noch nicht gesichert sind (sonst wächst die Datenbank bei jedem Wechsel)
+                mx = self.con.execute("SELECT MAX(t) FROM bars_backup WHERE tbl=? AND src=? AND fam=?", (tbl, src, fam)).fetchone()[0]
+                n += self.con.execute(f"INSERT INTO bars_backup SELECT ?, ?, ?, fam, t, o, h, l, c FROM {tbl} WHERE fam=? AND t>?",
+                                      (tbl, src, now, fam, mx if mx is not None else -1)).rowcount
             self.con.commit()
             return n
+
+    def restore_bars(self, fam, src, delta=None, min_n=150):
+        """Wechsel zurück auf eine Quelle, deren Kerzen gesichert sind: diese wieder einsetzen statt neu zu sammeln.
+        Kerzen der anderen Quelle, die neuer sind als die Sicherung, werden um delta angeglichen übernommen (keine Lücke).
+        Vorher ist alles in bars_backup gesichert. Rückgabe: Anzahl Chart-Kerzen oder 0 (keine brauchbare Sicherung)."""
+        names = tuple(dict.fromkeys([src, str(src).split("@")[0]]))   # auch Sicherungen von früher (ohne Zeiteinheit)
+        q = ",".join("?" * len(names))
+        with self.lock:
+            try:
+                have = self.con.execute(f"SELECT COUNT(DISTINCT t), MAX(t) FROM bars_backup WHERE tbl='bars' AND src IN ({q}) AND fam=?",
+                                        (*names, fam)).fetchone()
+            except sqlite3.OperationalError:
+                return 0
+            if not have or (have[0] or 0) < min_n:
+                return 0
+            for tbl in ("bars", "bars1"):
+                mx = self.con.execute(f"SELECT MAX(t) FROM bars_backup WHERE tbl=? AND src IN ({q}) AND fam=?", (tbl, *names, fam)).fetchone()[0]
+                newer = []
+                if delta is not None and mx is not None:
+                    newer = self.con.execute(f"SELECT t, o, h, l, c FROM {tbl} WHERE fam=? AND t>? ORDER BY t", (fam, mx)).fetchall()
+                self.con.execute(f"DELETE FROM {tbl} WHERE fam=?", (fam,))
+                # je Zeitpunkt die zuletzt gesicherte Kerze
+                self.con.execute(f"INSERT OR REPLACE INTO {tbl} (id, fam, t, o, h, l, c) SELECT ? || CAST(CAST(t AS INTEGER) AS TEXT), fam, t, o, h, l, c "
+                                 f"FROM (SELECT fam, t, o, h, l, c, ROW_NUMBER() OVER (PARTITION BY t ORDER BY saved DESC) AS rn FROM bars_backup "
+                                 f"WHERE tbl=? AND src IN ({q}) AND fam=?) WHERE rn=1", (fam, tbl, *names, fam))
+                if newer:
+                    self.con.executemany(f"INSERT OR REPLACE INTO {tbl} (id, fam, t, o, h, l, c) VALUES (?,?,?,?,?,?,?)",
+                                         [(f"{fam}{int(r[0])}", fam, r[0], r[1] + delta, r[2] + delta, r[3] + delta, r[4] + delta) for r in newer])
+            self.con.commit()
+            return have[0]
 
     def shift_bars(self, fam, delta):
         with self.lock:
@@ -4558,15 +4590,42 @@ class Engine:
         except (TypeError, ValueError):
             return None
 
-    def _bar_source(self, fam, ticker, bar):
+    @staticmethod
+    def _src_key(ticker, tf):
+        """Quelle = Symbol + Zeiteinheit (z. B. „NQ1!@5“): zwei Charts mit gleichem Symbol, aber 1 und 5 Minuten sind zwei Quellen."""
+        t = (ticker or "").upper().split(":")[-1].strip()
+        try:
+            m = int(round(float(tf) / 60000)) if tf else 0
+        except (TypeError, ValueError):
+            m = 0
+        return f"{t}@{m}" if t and m > 0 else t
+
+    @staticmethod
+    def _src_tf(key):
+        try:
+            return int(str(key).split("@")[1])
+        except (IndexError, ValueError):
+            return 0
+
+    def _bar_source(self, fam, ticker, bar, tf=None):
         """Wechselt die Kerzen-Quelle (z. B. NAS100USD → NQ1!), liegen alte und neue Kerzen auf verschiedenem Preisniveau.
         Dann die alten Kerzen sichern und um den Abstand angleichen, damit kein falscher Kurssprung entsteht.
         Kommen Kerzen abwechselnd von zwei Charts, gilt die zuletzt eingestellte Quelle. Rückgabe False = Kerze ignorieren."""
-        t = (ticker or "").upper().split(":")[-1].strip()
+        t = self._src_key(ticker, tf)
         if not t:
             return True
         src = self.cfg.setdefault("bar_src", {})
         old = src.get(fam)
+        if old and "@" not in old and old == t.split("@")[0]:
+            old = src[fam] = t        # alte Einstellung ohne Zeiteinheit: still übernehmen, kein Wechsel
+            self._write_cfg(self.cfg)
+            if ((self.db.one("SELECT COUNT(*) AS n FROM bars WHERE fam=?", (fam,)) or {}).get("n") or 0) < 150:
+                # nach einem früheren Hin-und-Her fehlen Kerzen: die gesicherten Kerzen dieser Quelle wieder einsetzen
+                self.db.backup_bars(fam, t)
+                back = self.db.restore_bars(fam, t, 0.0)
+                if back:
+                    self.db.log(f"Kerzen für {fam}: {back} gesicherte Kerzen von {self._src_name(t)} wieder eingesetzt.", "warn")
+                    self._sum_cache, self._conf_cache, self._conf_now = {}, {}, {}
         if not old:
             src[fam] = t
             self._write_cfg(self.cfg)
@@ -4579,25 +4638,44 @@ class Engine:
         # Die eingestellte Quelle schickt seit 15 Minuten nichts mehr (z. B. dort „Nur Orderflow“ an oder Alarm gelöscht):
         # dann gilt wieder der Chart, der tatsächlich Kerzen liefert
         old_alive = time.time() - seen.get((fam, old), 0) < 15 * 60
-        if old_alive and time.time() - (sw.get("at") or 0) < 6 * 3600 and sw.get("from") == t:
+        tf_new, tf_old = self._src_tf(t), self._src_tf(old)
+        if old_alive and tf_new and tf_old and tf_new != tf_old:
+            # Zwei Charts senden gleichzeitig Kerzen mit verschiedener Zeiteinheit: der größere (z. B. 5 Minuten) ist der Haupt-Chart
+            if tf_new < tf_old:
+                self._two_src_warn(t, old)
+                return False
+        elif old_alive and time.time() - (sw.get("at") or 0) < 6 * 3600 and sw.get("from") == t:
             # gerade erst umgestellt und jetzt wieder Kerzen der alten Quelle: zwei Charts senden gleichzeitig
-            if time.time() - getattr(self, "_two_src_note", 0) > 1800:
-                self._two_src_note = time.time()
-                self.db.log(f"Kerzen kommen von zwei TradingView-Charts ({t} und {old}). Die App nutzt nur {old}. "
-                            f"Im Chart {t} im Script „Kerzen-Daten an die App senden“ ausschalten oder den Alarm dort löschen.", "warn")
+            self._two_src_warn(t, old)
             return False
+        if old.split("@")[0] == t.split("@")[0]:
+            # gleiches Symbol, nur andere Zeiteinheit: gleiches Preisniveau, Kerzen bleiben, nur die Quelle wechselt
+            self.db.log(f"Kerzen-Quelle für {fam}: {self._src_name(old)} → {self._src_name(t)} (gleiches Symbol, Kerzen bleiben).", "warn")
+            src[fam] = t
+            self.cfg["bar_switch"][fam] = {"at": time.time(), "from": old, "to": t, "delta": 0}
+            self._write_cfg(self.cfg)
+            self._sum_cache, self._conf_cache, self._conf_now = {}, {}, {}
+            return True
         last = self.db.one("SELECT t, c FROM bars WHERE fam=? ORDER BY t DESC LIMIT 1", (fam,))
         gap_ok = last and bar.get("time") and 0 < bar["time"] - last["t"] <= 20 * 60000
         delta = round(bar["open"] - last["c"], 2) if gap_ok else None
         n = self.db.backup_bars(fam, old)   # erst sichern, dann ändern
-        if delta is not None:
+        on, tn = self._src_name(old), self._src_name(t)
+        back = self.db.restore_bars(fam, t, delta)
+        if back:
+            # Diese Quelle hat schon einmal Kerzen geliefert: ihre gesicherten Kerzen wieder einsetzen (keine 150 neuen Kerzen nötig)
+            if delta is not None:
+                self.db.shift_open(fam, delta)
+            msg = (f"Kerzen-Quelle für {fam} gewechselt: {on} → {tn}. Die Kerzen von {on} sind gesichert, die früher gesicherten "
+                   f"{back} Kerzen von {tn} sind wieder eingesetzt" + (" und die Lücke mit angeglichenen Kerzen gefüllt." if delta is not None else "."))
+        elif delta is not None:
             self.db.shift_bars(fam, delta)
             self.db.shift_open(fam, delta)
-            msg = (f"Kerzen-Quelle für {fam} gewechselt: {old} → {t}. Die bisherigen {n} Kerzen sind gesichert und um "
+            msg = (f"Kerzen-Quelle für {fam} gewechselt: {on} → {tn}. Die bisherigen {n} Kerzen sind gesichert und um "
                    f"{delta:+.2f} Punkte an das neue Preisniveau angeglichen (kein falscher Kurssprung).")
         else:
             self.db.hide_bars(fam)
-            msg = (f"Kerzen-Quelle für {fam} gewechselt: {old} → {t}. Die bisherigen {n} Kerzen sind gesichert und werden nicht mehr "
+            msg = (f"Kerzen-Quelle für {fam} gewechselt: {on} → {tn}. Die bisherigen {n} Kerzen sind gesichert und werden nicht mehr "
                    "benutzt (Abstand nicht sicher messbar). Bestätigungen und Bias brauchen jetzt etwa 150 neue Kerzen.")
         self.db.log(msg, "warn")
         self.notify("errors", "Kerzen-Quelle gewechselt", msg, "info")
@@ -4609,6 +4687,26 @@ class Engine:
         self.last_tick.pop(fam, None)
         return True
 
+    @staticmethod
+    def _src_name(key):
+        t, _, m = str(key).partition("@")
+        return f"{t} ({m} Min)" if m else t
+
+    def _two_src_warn(self, t, old):
+        if time.time() - getattr(self, "_two_src_note", 0) > 1800:
+            self._two_src_note = time.time()
+            self.db.log(f"Kerzen kommen von zwei TradingView-Charts ({self._src_name(t)} und {self._src_name(old)}). Die App nutzt nur "
+                        f"{self._src_name(old)}. Im anderen Chart im Script „Nur Orderflow“ anhaken oder den Alarm dort löschen.", "warn")
+
+    def _second_chart(self, fam, p):
+        """Kommt ein Signal von einem anderen Chart als dem Haupt-Chart (der gerade die Kerzen liefert)? Dann Name des Charts, sonst None."""
+        main = (self.cfg.get("bar_src") or {}).get(fam)
+        if not main or "@" not in main or not p.get("tf"):
+            return None
+        k = self._src_key(p.get("ticker"), p.get("tf"))
+        alive = time.time() - self.__dict__.get("_src_seen", {}).get((fam, main), 0) < 15 * 60
+        return self._src_name(k) if k and k != main and alive else None
+
     def _on_bar(self, p):
         fam = family(self._root(p.get("ticker")))
         bar = {k: self._num(p.get(k)) for k in ("open", "high", "low", "close")}
@@ -4617,7 +4715,7 @@ class Engine:
         bar["time"] = self._num(p.get("time"))
         if p.get("sv") is not None:   # Script-Version zählt auch, wenn die Kerze selbst ignoriert wird
             self.script_v[fam] = int(self._num(p.get("sv")) or 0)
-        if not self._bar_source(fam, p.get("ticker"), bar):
+        if not self._bar_source(fam, p.get("ticker"), bar, p.get("tf")):
             return {"ok": True, "type": "bar", "status": "andere Quelle"}
         bar["ts"] = time.time()
         bar["time"] = self._num(p.get("time"))
@@ -4949,6 +5047,16 @@ class Engine:
         # Strategie (FVG oder Orderflow): je nach Einstellung echt handeln, nur simulieren oder ignorieren
         strat = self.strat_of(base["setup"])
         mode = (self.cfg.get("strategies") or {}).get(strat, "echt")
+        other = self._second_chart(fam, p) if not is_test and strat == "fvg" and mode == "echt" else None
+        if other:
+            main = self._src_name(self.cfg["bar_src"][fam])
+            base.update(status="blockiert", reason=f"Signal vom zweiten Chart {other}: echte FVG-Trades kommen nur vom Haupt-Chart {main}. "
+                                                    f"Im Chart {other} im Script „Nur Orderflow“ anhaken")
+            self.db.add_signal(base)
+            if time.time() - getattr(self, "_second_note", 0) > 1800:
+                self._second_note = time.time()
+                self.db.log(base["reason"], "warn")
+            return {"ok": False, "status": "blockiert", "reason": base["reason"]}
         if not is_test and mode in ("sim", "aus"):
             name = STRAT_NAMES[strat]
             if mode == "aus":
@@ -10721,7 +10829,7 @@ def service_state():
     if time.time() - _svc_cache["t"] > 60:
         _svc_cache.update(t=time.time(), v=service_installed())
     return {"installed": _svc_cache["v"], "running": SERVICE}
-APP_VERSION = "3.43.2"   # wird beim Bauen der Ein-Datei-Version gesetzt
+APP_VERSION = "3.43.3"   # wird beim Bauen der Ein-Datei-Version gesetzt
 
 LOG_FILE = os.path.join(DATA, "app.log")
 

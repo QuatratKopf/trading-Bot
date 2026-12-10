@@ -1,6 +1,6 @@
 {
-  "version": "3.43.2",
-  "file": "releases/FVG-Trader-3.43.2.cmd",
-  "sha256": "37e3e4373cda7c5b565d693e16b11612be2b5a03084b8db1dbdb28df57d481e1",
-  "notes": "Kerzen vom 5-Minuten-Chart werden wieder genommen, wenn der andere Chart keine mehr schickt; Script-Version wird immer erkannt"
+  "version": "3.43.3",
+  "file": "releases/FVG-Trader-3.43.3.cmd",
+  "sha256": "5517862102b91907e9ccad29ee15eb3e2d264edc5e8a4c10990d8679de095bba",
+  "notes": "Zwei Charts mit gleichem Symbol (1 und 5 Min) stören sich nicht mehr; echte FVG-Trades nur vom Haupt-Chart; gesicherte Kerzen werden wieder eingesetzt"
 }

@@ -224,10 +224,42 @@ class DB:
             now = time.time()
             n = 0
             for tbl in ("bars", "bars1"):
-                n += self.con.execute(f"INSERT INTO bars_backup SELECT ?, ?, ?, fam, t, o, h, l, c FROM {tbl} WHERE fam=?",
-                                      (tbl, src, now, fam)).rowcount
+                # nur Kerzen sichern, die von dieser Quelle noch nicht gesichert sind (sonst wächst die Datenbank bei jedem Wechsel)
+                mx = self.con.execute("SELECT MAX(t) FROM bars_backup WHERE tbl=? AND src=? AND fam=?", (tbl, src, fam)).fetchone()[0]
+                n += self.con.execute(f"INSERT INTO bars_backup SELECT ?, ?, ?, fam, t, o, h, l, c FROM {tbl} WHERE fam=? AND t>?",
+                                      (tbl, src, now, fam, mx if mx is not None else -1)).rowcount
             self.con.commit()
             return n
+
+    def restore_bars(self, fam, src, delta=None, min_n=150):
+        """Wechsel zurück auf eine Quelle, deren Kerzen gesichert sind: diese wieder einsetzen statt neu zu sammeln.
+        Kerzen der anderen Quelle, die neuer sind als die Sicherung, werden um delta angeglichen übernommen (keine Lücke).
+        Vorher ist alles in bars_backup gesichert. Rückgabe: Anzahl Chart-Kerzen oder 0 (keine brauchbare Sicherung)."""
+        names = tuple(dict.fromkeys([src, str(src).split("@")[0]]))   # auch Sicherungen von früher (ohne Zeiteinheit)
+        q = ",".join("?" * len(names))
+        with self.lock:
+            try:
+                have = self.con.execute(f"SELECT COUNT(DISTINCT t), MAX(t) FROM bars_backup WHERE tbl='bars' AND src IN ({q}) AND fam=?",
+                                        (*names, fam)).fetchone()
+            except sqlite3.OperationalError:
+                return 0
+            if not have or (have[0] or 0) < min_n:
+                return 0
+            for tbl in ("bars", "bars1"):
+                mx = self.con.execute(f"SELECT MAX(t) FROM bars_backup WHERE tbl=? AND src IN ({q}) AND fam=?", (tbl, *names, fam)).fetchone()[0]
+                newer = []
+                if delta is not None and mx is not None:
+                    newer = self.con.execute(f"SELECT t, o, h, l, c FROM {tbl} WHERE fam=? AND t>? ORDER BY t", (fam, mx)).fetchall()
+                self.con.execute(f"DELETE FROM {tbl} WHERE fam=?", (fam,))
+                # je Zeitpunkt die zuletzt gesicherte Kerze
+                self.con.execute(f"INSERT OR REPLACE INTO {tbl} (id, fam, t, o, h, l, c) SELECT ? || CAST(CAST(t AS INTEGER) AS TEXT), fam, t, o, h, l, c "
+                                 f"FROM (SELECT fam, t, o, h, l, c, ROW_NUMBER() OVER (PARTITION BY t ORDER BY saved DESC) AS rn FROM bars_backup "
+                                 f"WHERE tbl=? AND src IN ({q}) AND fam=?) WHERE rn=1", (fam, tbl, *names, fam))
+                if newer:
+                    self.con.executemany(f"INSERT OR REPLACE INTO {tbl} (id, fam, t, o, h, l, c) VALUES (?,?,?,?,?,?,?)",
+                                         [(f"{fam}{int(r[0])}", fam, r[0], r[1] + delta, r[2] + delta, r[3] + delta, r[4] + delta) for r in newer])
+            self.con.commit()
+            return have[0]
 
     def shift_bars(self, fam, delta):
         with self.lock:
